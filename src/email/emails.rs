@@ -1,0 +1,482 @@
+use anyhow::{Error, Result, anyhow};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fmt::{self, Display};
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct Address {
+    pub name: String,
+    pub email: String,
+}
+
+impl Address {
+    pub fn new() -> Self {
+        Self {
+            name: String::new(),
+            email: String::new(),
+        }
+    }
+
+    pub fn to_string(&self) -> String {
+        if self.name.is_empty() {
+            return self.email.clone();
+        }
+        format!("\"{}\" <{}>", self.name, self.email)
+    }
+
+    pub fn from_string(address: String) -> Result<Self, Error> {
+        if address.is_empty() {
+            return Err(anyhow!("Empty address"));
+        }
+        if address.contains('<') {
+            let parts = address.splitn(2, '<').collect::<Vec<&str>>();
+            if parts.len() == 1 {
+                return Ok(Self::new().email(&address));
+            }
+            let name = parts[0].trim().replace('"', "").to_string();
+            let email = parts[1].trim().replace('>', "").to_string();
+            return Ok(Self::new().name(&name).email(&email));
+        }
+        Ok(Self::new().email(&address))
+    }
+
+    pub fn from_str(address: &str) -> Result<Self, Error> {
+        Self::from_string(address.to_string())
+    }
+
+    pub fn name(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
+    }
+
+    pub fn email(mut self, email: &str) -> Self {
+        self.email = email.to_string();
+        self
+    }
+}
+
+impl Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_string())
+    }
+}
+
+pub enum ContentType {
+    Plain,
+    Html,
+}
+
+impl ContentType {
+    pub fn new(content_type: &str) -> Result<Self, Error> {
+        match content_type {
+            "text/plain" => Ok(Self::Plain),
+            "text/html" => Ok(Self::Html),
+            _ => Err(anyhow!("Invalid content type: {}", content_type)),
+        }
+    }
+
+    pub fn to_string(&self) -> String {
+        match self {
+            Self::Plain => "text/plain".to_string(),
+            Self::Html => "text/html".to_string(),
+        }
+    }
+
+    pub fn from_string(content_type: String) -> Result<Self, Error> {
+        Self::new(&content_type.as_str())
+    }
+
+    pub fn from_str(content_type: &str) -> Result<Self, Error> {
+        Self::new(content_type)
+    }
+}
+
+impl Display for ContentType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_string())
+    }
+}
+
+pub enum Disposition {
+    Attachment,
+    Inline,
+}
+
+impl Disposition {
+    pub fn new(disposition: &str) -> Result<Self, Error> {
+        match disposition {
+            "attachment" => Ok(Self::Attachment),
+            "inline" => Ok(Self::Inline),
+            _ => Err(anyhow!("Invalid disposition: {}", disposition)),
+        }
+    }
+
+    pub fn to_string(&self) -> String {
+        match self {
+            Self::Attachment => "attachment".to_string(),
+            Self::Inline => "inline".to_string(),
+        }
+    }
+
+    pub fn from_string(disposition: String) -> Result<Self, Error> {
+        Self::new(&disposition.as_str())
+    }
+
+    pub fn from_str(disposition: &str) -> Result<Self, Error> {
+        Self::new(disposition)
+    }
+}
+
+impl Display for Disposition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_string())
+    }
+}
+
+pub struct Attachment {
+    /// The content of the attachment
+    content: Vec<u8>,
+    /// The content type of the attachment
+    content_type: ContentType,
+    /// The filename of the attachment
+    filename: String,
+    /// The disposition of the attachment
+    disposition: Disposition,
+    /// The content id of the attachment. Used for inline attachments.
+    content_id: Option<Vec<u8>>,
+}
+
+impl Attachment {
+    pub fn new() -> Self {
+        Self {
+            content: Vec::new(),
+            content_type: ContentType::new("text/plain").unwrap(),
+            filename: String::new(),
+            disposition: Disposition::new("attachment").unwrap(),
+            content_id: None,
+        }
+    }
+
+    pub fn content(mut self, content: Vec<u8>) -> Self {
+        self.content = content;
+        self
+    }
+
+    pub fn content_type(mut self, content_type: ContentType) -> Self {
+        self.content_type = content_type;
+        self
+    }
+
+    pub fn filename(mut self, filename: &str) -> Self {
+        self.filename = filename.to_string();
+        self
+    }
+
+    pub fn disposition(mut self, disposition: Disposition) -> Self {
+        self.disposition = disposition;
+        self
+    }
+
+    pub fn content_id(mut self, content_id: Option<Vec<u8>>) -> Self {
+        self.content_id = content_id;
+        self
+    }
+}
+
+pub struct Header {
+    key: String,
+    value: String,
+}
+
+impl Header {
+    pub fn new() -> Self {
+        Self {
+            key: String::new(),
+            value: String::new(),
+        }
+    }
+
+    pub fn from_string(header: String) -> Result<Self, Error> {
+        let parts = header.splitn(2, ':').collect::<Vec<&str>>();
+        if parts.len() == 1 {
+            return Err(anyhow!("Invalid header: {}", header));
+        }
+        let key = parts[0].trim().to_string();
+        let value = parts[1].trim().to_string();
+        Ok(Self::new().key(&key).value(&value))
+    }
+
+    pub fn from_str(header: &str) -> Result<Self, Error> {
+        Self::from_string(header.to_string())
+    }
+
+    pub fn key(mut self, key: &str) -> Self {
+        self.key = key.to_string();
+        self
+    }
+
+    pub fn value(mut self, value: &str) -> Self {
+        self.value = value.to_string();
+        self
+    }
+}
+
+impl Display for Header {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.key, self.value)
+    }
+}
+
+pub struct Email {
+    from: Address,
+    to: Address,
+    cc: Vec<Address>,
+    bcc: Vec<Address>,
+    reply_to: Address,
+    attachments: Vec<Attachment>,
+    headers: HashMap<String, Header>,
+    subject: String,
+    html: String,
+    text: String,
+    category: String,
+}
+
+impl Email {
+    pub fn new() -> Self {
+        Self {
+            from: Address::new(),
+            to: Address::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: Address::new(),
+            attachments: Vec::new(),
+            headers: HashMap::new(),
+            subject: String::new(),
+            html: String::new(),
+            text: String::new(),
+            category: String::new(),
+        }
+    }
+
+    pub fn from(mut self, from: &str) -> Self {
+        self.from = Address::from_str(from).unwrap();
+        self
+    }
+
+    pub fn to(mut self, to: &str) -> Self {
+        self.to = Address::from_str(to).unwrap();
+        self
+    }
+
+    pub fn cc(mut self, cc: &str) -> Self {
+        self.cc.push(Address::from_str(cc).unwrap());
+        self
+    }
+
+    pub fn bcc(mut self, bcc: &str) -> Self {
+        self.bcc.push(Address::from_str(bcc).unwrap());
+        self
+    }
+
+    pub fn reply_to(mut self, reply_to: &str) -> Self {
+        self.reply_to = Address::from_str(reply_to).unwrap();
+        self
+    }
+
+    pub fn attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
+    }
+
+    pub fn headers(mut self, headers: Vec<Header>) -> Self {
+        for header in headers {
+            self.headers.insert(header.key.clone(), header);
+        }
+        self
+    }
+    pub fn subject(mut self, subject: &str) -> Self {
+        self.subject = subject.to_string();
+        self
+    }
+
+    pub fn html(mut self, html: &str) -> Self {
+        self.html = html.to_string();
+        self
+    }
+
+    pub fn text(mut self, text: &str) -> Self {
+        self.text = text.to_string();
+        self
+    }
+
+    pub fn category(mut self, category: &str) -> Self {
+        self.category = category.to_string();
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_new() {
+        let address = Address::new();
+        assert_eq!(address.name, String::new());
+        assert_eq!(address.email, String::new());
+    }
+
+    #[test]
+    fn address_new_with_empty_string() {
+        let address = Address::from_string("".to_string()).unwrap_err();
+        assert_eq!(address.to_string(), "Empty address");
+    }
+
+    #[test]
+    fn address_from_string_with_quoted_name() {
+        let address = Address::from_string("\"test\" <test@example.com>".to_string()).unwrap();
+        assert_eq!(address.name, "test");
+        assert_eq!(address.email, "test@example.com");
+    }
+
+    #[test]
+    fn address_from_string_without_quoted_name() {
+        let address = Address::from_string("test <test@example.com>".to_string()).unwrap();
+        assert_eq!(address.name, "test");
+        assert_eq!(address.email, "test@example.com");
+    }
+
+    #[test]
+    fn address_from_str_with_only_email() {
+        let address = Address::from_str("test@example.com").unwrap();
+        assert_eq!(address.name, String::new());
+        assert_eq!(address.email, "test@example.com");
+    }
+
+    #[test]
+    fn address_from_str_with_wrapped_email() {
+        let address = Address::from_str("<test@example.com>").unwrap();
+        assert_eq!(address.name, String::new());
+        assert_eq!(address.email, "test@example.com");
+    }
+
+    #[test]
+    fn address_to_string_with_name() {
+        let address = Address::new().name("test").email("test@example.com");
+        assert_eq!(address.to_string(), "\"test\" <test@example.com>");
+    }
+
+    #[test]
+    fn address_to_string_without_name() {
+        let address = Address::new().email("test@example.com");
+        assert_eq!(address.to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn content_type_new() {
+        let content_type = ContentType::new("text/plain").unwrap();
+        assert_eq!(content_type.to_string(), "text/plain");
+    }
+
+    #[test]
+    fn content_type_new_with_invalid_content_type() {
+        let result = ContentType::new("invalid");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn content_type_from_string() {
+        let content_type = ContentType::from_string("text/plain".to_string()).unwrap();
+        assert_eq!(content_type.to_string(), "text/plain");
+    }
+
+    #[test]
+    fn content_type_from_str() {
+        let content_type = ContentType::from_str("text/plain").unwrap();
+        assert_eq!(content_type.to_string(), "text/plain");
+    }
+
+    #[test]
+    fn content_type_to_string() {
+        let content_type = ContentType::Plain;
+        assert_eq!(content_type.to_string(), "text/plain");
+    }
+
+    #[test]
+    fn email_new() {
+        let email = Email::new();
+        assert_eq!(email.from.to_string(), "");
+        assert_eq!(email.to.to_string(), "");
+        assert_eq!(email.cc.len(), 0);
+        assert_eq!(email.bcc.len(), 0);
+        assert_eq!(email.reply_to.to_string(), "");
+        assert_eq!(email.attachments.len(), 0);
+        assert_eq!(email.headers.len(), 0);
+        assert_eq!(email.subject, String::new());
+        assert_eq!(email.html, String::new());
+        assert_eq!(email.text, String::new());
+        assert_eq!(email.category, String::new());
+    }
+
+    #[test]
+    fn email_set_from() {
+        let email = Email::new().from("test@example.com");
+        assert_eq!(email.from.to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn email_set_to() {
+        let email = Email::new().to("test@example.com");
+        assert_eq!(email.to.to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn email_set_cc() {
+        let email = Email::new().cc("test@example.com");
+        assert_eq!(email.cc.len(), 1);
+        assert_eq!(email.cc[0].to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn email_set_bcc() {
+        let email = Email::new().bcc("test@example.com");
+        assert_eq!(email.bcc.len(), 1);
+        assert_eq!(email.bcc[0].to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn email_set_reply_to() {
+        let email = Email::new().reply_to("test@example.com");
+        assert_eq!(email.reply_to.to_string(), "test@example.com");
+    }
+
+    #[test]
+    fn email_set_attachments() {
+        let email = Email::new().attachments(vec![Attachment::new()]);
+        assert_eq!(email.attachments.len(), 1);
+        assert_eq!(email.attachments[0].content, Vec::new());
+        assert_eq!(email.attachments[0].content_type.to_string(), "text/plain");
+        assert_eq!(email.attachments[0].filename, String::new());
+        assert_eq!(email.attachments[0].disposition.to_string(), "attachment");
+        assert_eq!(email.attachments[0].content_id, None);
+    }
+
+    #[test]
+    fn email_set_headers() {
+        let email = Email::new().headers(vec![Header::new().key("test").value("test")]);
+        assert_eq!(email.headers.len(), 1);
+        assert_eq!(email.headers.get("test").unwrap().value, "test");
+    }
+
+    #[test]
+    fn email_set_text() {
+        let email = Email::new().text("test text");
+        assert_eq!(email.text, "test text");
+    }
+
+    #[test]
+    fn email_set_category() {
+        let email = Email::new().category("test category");
+        assert_eq!(email.category, "test category");
+    }
+}
