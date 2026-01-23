@@ -197,6 +197,12 @@ impl Header {
     }
 
     pub fn from_string(header: String) -> Result<Self, Error> {
+        if header.is_empty() {
+            return Err(anyhow!("Empty header"));
+        }
+        if !header.contains(':') {
+            return Err(anyhow!("Invalid header: {}", header));
+        }
         let parts = header.splitn(2, ':').collect::<Vec<&str>>();
         if parts.len() == 1 {
             return Err(anyhow!("Invalid header: {}", header));
@@ -403,7 +409,138 @@ mod tests {
     }
 
     #[test]
-    fn email_new() {
+    fn disposition_new() {
+        let disposition = Disposition::new("attachment").unwrap();
+        assert_eq!(disposition.to_string(), "attachment");
+    }
+
+    #[test]
+    fn disposition_new_with_invalid_disposition() {
+        let result = Disposition::new("invalid");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn disposition_from_string() {
+        let disposition = Disposition::from_string("attachment".to_string()).unwrap();
+        assert_eq!(disposition.to_string(), "attachment");
+    }
+
+    #[test]
+    fn disposition_from_str() {
+        let disposition = Disposition::from_str("attachment").unwrap();
+        assert_eq!(disposition.to_string(), "attachment");
+    }
+
+    #[test]
+    fn attachment_new() {
+        let attachment = Attachment::new();
+        assert_eq!(attachment.content, Vec::new());
+        assert_eq!(attachment.content_type.to_string(), "text/plain");
+        assert_eq!(attachment.filename, String::new());
+        assert_eq!(attachment.disposition.to_string(), "attachment");
+        assert_eq!(attachment.content_id, None);
+    }
+
+    #[test]
+    fn attachment_set_content() {
+        let attachment = Attachment::new().content(vec![1, 2, 3]);
+        assert_eq!(attachment.content, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn attachment_set_content_type() {
+        let attachment = Attachment::new().content_type(ContentType::Html);
+        assert_eq!(attachment.content_type.to_string(), "text/html");
+    }
+
+    #[test]
+    fn attachment_set_filename() {
+        let attachment = Attachment::new().filename("test.txt");
+        assert_eq!(attachment.filename, "test.txt");
+    }
+
+    #[test]
+    fn attachment_set_disposition() {
+        let attachment = Attachment::new().disposition(Disposition::Inline);
+        assert_eq!(attachment.disposition.to_string(), "inline");
+    }
+
+    #[test]
+    fn attachment_set_content_id() {
+        let attachment = Attachment::new().content_id(Some(vec![1, 2, 3]));
+        assert_eq!(attachment.content_id, Some(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn header_new() {
+        let header = Header::new();
+        assert_eq!(header.key, String::new());
+        assert_eq!(header.value, String::new());
+    }
+
+    #[test]
+    fn header_from_string() {
+        let header = Header::from_string("test: test".to_string()).unwrap();
+        assert_eq!(header.key, "test");
+        assert_eq!(header.value, "test");
+    }
+
+    #[test]
+    fn header_from_str() {
+        let header = Header::from_str("test: test").unwrap();
+        assert_eq!(header.key, "test");
+        assert_eq!(header.value, "test");
+    }
+
+    #[test]
+    fn header_to_string() {
+        let header = Header::new().key("test").value("test");
+        assert_eq!(header.to_string(), "test: test");
+    }
+
+    #[test]
+    fn header_from_string_with_invalid_header() {
+        let result = Header::from_string("test".to_string());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn header_from_str_with_invalid_header() {
+        let result = Header::from_str("test");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn header_to_string_with_key_and_value() {
+        let header = Header::new().key("test").value("test");
+        assert_eq!(header.to_string(), "test: test");
+    }
+
+    #[test]
+    fn header_to_string_without_key() {
+        let header = Header::new().value("test");
+        assert_eq!(header.to_string(), ": test");
+    }
+
+    #[test]
+    fn header_from_string_with_only_value() {
+        let result = Header::from_string("test".to_string());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn email_new_with_empty_email() {
+        let email = Email::new();
+        assert_eq!(email.from.to_string(), "");
+        assert_eq!(email.to.to_string(), "");
+        assert_eq!(email.cc.len(), 0);
+        assert_eq!(email.bcc.len(), 0);
+        assert_eq!(email.reply_to.to_string(), "");
+        assert_eq!(email.attachments.len(), 0);
+        assert_eq!(email.headers.len(), 0);
+        assert_eq!(email.subject, String::new());
+        assert_eq!(email.html, String::new());
         let email = Email::new();
         assert_eq!(email.from.to_string(), "");
         assert_eq!(email.to.to_string(), "");
