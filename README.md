@@ -1,0 +1,2 @@
+# mailtrap
+Library for mailtrap
