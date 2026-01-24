@@ -8,7 +8,7 @@ license = "MIT"
 repository = "https://github.com/m3talsmith/mailtrap"
 homepage = "https://github.com/m3talsmith/mailtrap"
 documentation = "https://docs.rs/mailtrap"
-categories = ["network", "web", "email"]
+categories = ["email"]
 keywords = ["mailtrap", "email", "api"]
 readme = "README.md"
 
