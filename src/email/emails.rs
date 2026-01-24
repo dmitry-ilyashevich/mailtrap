@@ -1,16 +1,23 @@
+//! This module contains the data structures and methods for creating and sending emails
+//! using the Mailtrap API.
+
 use anyhow::{Error, Result, anyhow};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
 
+/// Represents an email address with an optional name.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Address {
+    /// The name associated with the email address.
     pub name: String,
+    /// The email address itself.
     pub email: String,
 }
 
 impl Address {
+    /// Creates a new empty `Address`.
     pub fn new() -> Self {
         Self {
             name: String::new(),
@@ -18,6 +25,10 @@ impl Address {
         }
     }
 
+    /// Converts the `Address` to a string representation.
+    ///
+    /// If the name is present, returns `"Name" <email@example.com>`.
+    /// Otherwise, returns just the email address.
     pub fn to_string(&self) -> String {
         if self.name.is_empty() {
             return self.email.clone();
@@ -25,6 +36,9 @@ impl Address {
         format!("\"{}\" <{}>", self.name, self.email)
     }
 
+    /// Creates an `Address` from a string.
+    ///
+    /// The string can be in the format `"Name" <email@example.com>` or just `email@example.com`.
     pub fn from_string(address: String) -> Result<Self, Error> {
         if address.is_empty() {
             return Err(anyhow!("Empty address"));
@@ -41,15 +55,18 @@ impl Address {
         Ok(Self::new().email(&address))
     }
 
+    /// Creates an `Address` from a string slice.
     pub fn from_str(address: &str) -> Result<Self, Error> {
         Self::from_string(address.to_string())
     }
 
+    /// Sets the name field of the `Address`.
     pub fn name(mut self, name: &str) -> Self {
         self.name = name.to_string();
         self
     }
 
+    /// Sets the email field of the `Address`.
     pub fn email(mut self, email: &str) -> Self {
         self.email = email.to_string();
         self
@@ -62,13 +79,19 @@ impl Display for Address {
     }
 }
 
+/// Represents the content type of an email or attachment.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum ContentType {
+    /// Plain text content.
     Plain,
+    /// HTML content.
     Html,
 }
 
 impl ContentType {
+    /// Creates a new `ContentType` from a string slice.
+    ///
+    /// Valid values are "text/plain" and "text/html".
     pub fn new(content_type: &str) -> Result<Self, Error> {
         match content_type {
             "text/plain" => Ok(Self::Plain),
@@ -77,6 +100,7 @@ impl ContentType {
         }
     }
 
+    /// Converts the `ContentType` to its string representation.
     pub fn to_string(&self) -> String {
         match self {
             Self::Plain => "text/plain".to_string(),
@@ -84,10 +108,12 @@ impl ContentType {
         }
     }
 
+    /// Creates a new `ContentType` from a `String`.
     pub fn from_string(content_type: String) -> Result<Self, Error> {
         Self::new(&content_type.as_str())
     }
 
+    /// Creates a new `ContentType` from a string slice.
     pub fn from_str(content_type: &str) -> Result<Self, Error> {
         Self::new(content_type)
     }
@@ -99,13 +125,19 @@ impl Display for ContentType {
     }
 }
 
+/// Represents the disposition of an attachment.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum Disposition {
+    /// Attachment disposition.
     Attachment,
+    /// Inline disposition.
     Inline,
 }
 
 impl Disposition {
+    /// Creates a new `Disposition` from a string slice.
+    ///
+    /// Valid values are "attachment" and "inline".
     pub fn new(disposition: &str) -> Result<Self, Error> {
         match disposition {
             "attachment" => Ok(Self::Attachment),
@@ -114,6 +146,7 @@ impl Disposition {
         }
     }
 
+    /// Converts the `Disposition` to its string representation.
     pub fn to_string(&self) -> String {
         match self {
             Self::Attachment => "attachment".to_string(),
@@ -121,10 +154,12 @@ impl Disposition {
         }
     }
 
+    /// Creates a new `Disposition` from a `String`.
     pub fn from_string(disposition: String) -> Result<Self, Error> {
         Self::new(&disposition.as_str())
     }
 
+    /// Creates a new `Disposition` from a string slice.
     pub fn from_str(disposition: &str) -> Result<Self, Error> {
         Self::new(disposition)
     }
@@ -136,6 +171,7 @@ impl Display for Disposition {
     }
 }
 
+/// Represents an email attachment.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Attachment {
     /// The content of the attachment
@@ -151,6 +187,11 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Creates a new empty `Attachment` with default values.
+    ///
+    /// Defaults:
+    /// - `content_type`: `ContentType::Plain`
+    /// - `disposition`: `Disposition::Attachment`
     pub fn new() -> Self {
         Self {
             content: Vec::new(),
@@ -161,32 +202,38 @@ impl Attachment {
         }
     }
 
+    /// Sets the content of the attachment.
     pub fn content(mut self, content: Vec<u8>) -> Self {
         self.content = content;
         self
     }
 
+    /// Sets the content type of the attachment.
     pub fn content_type(mut self, content_type: ContentType) -> Self {
         self.content_type = content_type;
         self
     }
 
+    /// Sets the filename of the attachment.
     pub fn filename(mut self, filename: &str) -> Self {
         self.filename = filename.to_string();
         self
     }
 
+    /// Sets the disposition of the attachment.
     pub fn disposition(mut self, disposition: Disposition) -> Self {
         self.disposition = disposition;
         self
     }
 
+    /// Sets the content ID of the attachment (for inline attachments).
     pub fn content_id(mut self, content_id: Option<Vec<u8>>) -> Self {
         self.content_id = content_id;
         self
     }
 }
 
+/// Represents an email header key-value pair.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Header {
     key: String,
@@ -194,6 +241,7 @@ pub struct Header {
 }
 
 impl Header {
+    /// Creates a new empty `Header`.
     pub fn new() -> Self {
         Self {
             key: String::new(),
@@ -201,6 +249,7 @@ impl Header {
         }
     }
 
+    /// Creates a `Header` from a string in "Key: Value" format.
     pub fn from_string(header: String) -> Result<Self, Error> {
         if header.is_empty() {
             return Err(anyhow!("Empty header"));
@@ -217,15 +266,18 @@ impl Header {
         Ok(Self::new().key(&key).value(&value))
     }
 
+    /// Creates a `Header` from a string slice in "Key: Value" format.
     pub fn from_str(header: &str) -> Result<Self, Error> {
         Self::from_string(header.to_string())
     }
 
+    /// Sets the key of the header.
     pub fn key(mut self, key: &str) -> Self {
         self.key = key.to_string();
         self
     }
 
+    /// Sets the value of the header.
     pub fn value(mut self, value: &str) -> Self {
         self.value = value.to_string();
         self
@@ -238,6 +290,7 @@ impl Display for Header {
     }
 }
 
+/// Represents an email message with all its components.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Email {
     from: Address,
@@ -254,6 +307,7 @@ pub struct Email {
 }
 
 impl Email {
+    /// Creates a new empty `Email`.
     pub fn new() -> Self {
         Self {
             from: Address::new(),
@@ -270,36 +324,43 @@ impl Email {
         }
     }
 
+    /// Sets the sender address.
     pub fn from(mut self, from: &str) -> Self {
         self.from = Address::from_str(from).unwrap();
         self
     }
 
+    /// Sets the recipient address.
     pub fn to(mut self, to: &str) -> Self {
         self.to = Address::from_str(to).unwrap();
         self
     }
 
+    /// Adds a CC recipient.
     pub fn cc(mut self, cc: &str) -> Self {
         self.cc.push(Address::from_str(cc).unwrap());
         self
     }
 
+    /// Adds a BCC recipient.
     pub fn bcc(mut self, bcc: &str) -> Self {
         self.bcc.push(Address::from_str(bcc).unwrap());
         self
     }
 
+    /// Sets the Reply-To address.
     pub fn reply_to(mut self, reply_to: &str) -> Self {
         self.reply_to = Address::from_str(reply_to).unwrap();
         self
     }
 
+    /// Sets the attachments for the email.
     pub fn attachments(mut self, attachments: Vec<Attachment>) -> Self {
         self.attachments = attachments;
         self
     }
 
+    /// Sets multiple headers from a vector.
     pub fn headers(mut self, headers: Vec<Header>) -> Self {
         for header in headers {
             self.headers.insert(header.key.clone(), header);
@@ -307,32 +368,50 @@ impl Email {
         self
     }
 
+    /// Adds a single header.
     pub fn header(mut self, key: &str, value: &str) -> Self {
         self.headers
             .insert(key.to_string(), Header::new().key(key).value(value));
         self
     }
 
+    /// Sets the subject of the email.
     pub fn subject(mut self, subject: &str) -> Self {
         self.subject = subject.to_string();
         self
     }
 
+    /// Sets the HTML content of the email.
     pub fn html(mut self, html: &str) -> Self {
         self.html = html.to_string();
         self
     }
 
+    /// Sets the plain text content of the email.
     pub fn text(mut self, text: &str) -> Self {
         self.text = text.to_string();
         self
     }
 
+    /// Sets the category of the email.
     pub fn category(mut self, category: &str) -> Self {
         self.category = category.to_string();
         self
     }
 
+    /// Sends the email using the Mailtrap API.
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - The base URL of the Mailtrap API (e.g., "https://send.api.mailtrap.io/").
+    /// * `api_key` - Optional API Token for authentication.
+    /// * `bearer_token` - Optional Bearer Token for authentication.
+    ///
+    /// One of `api_key` or `bearer_token` must be provided.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(true)` if the email was sent successfully, or an `Error` if validation failed or the API returned an error.
     pub async fn send(
         &self,
         url: &str,
@@ -407,9 +486,12 @@ impl Email {
     }
 }
 
+/// Represents the response from the Mailtrap API.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 struct EmailResponse {
+    /// Indicates if the operation was successful.
     success: bool,
+    /// List of error messages, if any.
     errors: Vec<String>,
 }
 
