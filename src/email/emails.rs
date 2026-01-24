@@ -1,9 +1,10 @@
 use anyhow::{Error, Result, anyhow};
+use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
 
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Address {
     pub name: String,
     pub email: String,
@@ -61,6 +62,7 @@ impl Display for Address {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum ContentType {
     Plain,
     Html,
@@ -97,6 +99,7 @@ impl Display for ContentType {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum Disposition {
     Attachment,
     Inline,
@@ -133,6 +136,7 @@ impl Display for Disposition {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Attachment {
     /// The content of the attachment
     content: Vec<u8>,
@@ -183,6 +187,7 @@ impl Attachment {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Header {
     key: String,
     value: String,
@@ -233,6 +238,7 @@ impl Display for Header {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Email {
     from: Address,
     to: Address,
@@ -300,6 +306,13 @@ impl Email {
         }
         self
     }
+
+    pub fn header(mut self, key: &str, value: &str) -> Self {
+        self.headers
+            .insert(key.to_string(), Header::new().key(key).value(value));
+        self
+    }
+
     pub fn subject(mut self, subject: &str) -> Self {
         self.subject = subject.to_string();
         self
@@ -319,11 +332,94 @@ impl Email {
         self.category = category.to_string();
         self
     }
+
+    pub async fn send(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+        bearer_token: Option<&str>,
+    ) -> Result<bool, Error> {
+        if url.is_empty() {
+            return Err(anyhow!("URL is empty"));
+        }
+
+        let url = match Url::parse(url) {
+            Ok(url) => url,
+            Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
+        };
+
+        if api_key.is_none() && bearer_token.is_none() {
+            return Err(anyhow!("API key or bearer token is required"));
+        }
+
+        if api_key.is_some_and(|key| key.is_empty()) {
+            return Err(anyhow!("API key is empty"));
+        }
+
+        if bearer_token.is_some_and(|token| token.is_empty()) {
+            return Err(anyhow!("Bearer token is empty"));
+        }
+
+        if self.to.email.is_empty() {
+            return Err(anyhow!("To email is empty"));
+        }
+
+        if self.from.email.is_empty() {
+            return Err(anyhow!("From email is empty"));
+        }
+
+        if self.subject.is_empty() {
+            return Err(anyhow!("Subject is empty"));
+        }
+
+        if self.text.is_empty() && self.html.is_empty() {
+            return Err(anyhow!("Text or HTML is empty"));
+        }
+
+        let client = Client::new();
+        let mut request = client.request(Method::POST, format!("{}api/send", url));
+
+        if api_key.is_some() {
+            request = request.header("Api-Token", api_key.unwrap());
+        }
+
+        if bearer_token.is_some() {
+            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
+        }
+
+        let response = match request.json(&self).send().await {
+            Ok(response) => response,
+            Err(e) => return Err(anyhow!("Failed to send email: {}", e)),
+        };
+
+        let status = response.status();
+
+        let body = match response.json::<EmailResponse>().await {
+            Ok(body) => body,
+            Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
+        };
+
+        if !status.is_success() {
+            return Err(anyhow!("Failed to send email: {}", body.errors.join(": ")));
+        }
+
+        Ok(body.success)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct EmailResponse {
+    success: bool,
+    errors: Vec<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{header, method, path},
+    };
 
     #[test]
     fn address_new() {
@@ -435,7 +531,7 @@ mod tests {
     #[test]
     fn attachment_new() {
         let attachment = Attachment::new();
-        assert_eq!(attachment.content, Vec::new());
+        assert_eq!(attachment.content, Vec::<u8>::new());
         assert_eq!(attachment.content_type.to_string(), "text/plain");
         assert_eq!(attachment.filename, String::new());
         assert_eq!(attachment.disposition.to_string(), "attachment");
@@ -591,7 +687,7 @@ mod tests {
     fn email_set_attachments() {
         let email = Email::new().attachments(vec![Attachment::new()]);
         assert_eq!(email.attachments.len(), 1);
-        assert_eq!(email.attachments[0].content, Vec::new());
+        assert_eq!(email.attachments[0].content, Vec::<u8>::new());
         assert_eq!(email.attachments[0].content_type.to_string(), "text/plain");
         assert_eq!(email.attachments[0].filename, String::new());
         assert_eq!(email.attachments[0].disposition.to_string(), "attachment");
@@ -606,6 +702,20 @@ mod tests {
     }
 
     #[test]
+    fn email_set_header() {
+        let email = Email::new().header("test", "test");
+        assert_eq!(email.headers.len(), 1);
+
+        let header = email.headers.get("test");
+        assert!(header.is_some());
+
+        let header = header.unwrap();
+        assert_eq!(header.to_string(), "test: test");
+        assert_eq!(header.key, "test");
+        assert_eq!(header.value, "test");
+    }
+
+    #[test]
     fn email_set_text() {
         let email = Email::new().text("test text");
         assert_eq!(email.text, "test text");
@@ -615,5 +725,241 @@ mod tests {
     fn email_set_category() {
         let email = Email::new().category("test category");
         assert_eq!(email.category, "test category");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_url() {
+        let email = Email::new();
+        let result = email.send("", None, None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "URL is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_to_email() {
+        let url = "https://example.com";
+        let email = Email::new();
+        let result = email.send(url, Some("1234"), None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "To email is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_from_email() {
+        let url = "https://example.com";
+        let email = Email::new().to("test@example.com");
+        let result = email.send(url, Some("1234"), None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "From email is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_subject() {
+        let url = "https://example.com";
+        let email = Email::new().from("test@example.com").to("test@example.com");
+        let result = email.send(url, Some("1234"), None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "Subject is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_text_and_html() {
+        let url = "https://example.com";
+        let email = Email::new()
+            .from("test@example.com")
+            .to("test@example.com")
+            .subject("test subject");
+        let result = email.send(url, Some("1234"), None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "Text or HTML is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_invalid_url() {
+        let url = "invalid";
+        let email = Email::new();
+        let result = email.send(url, None, None).await;
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "Invalid URL: relative URL without a base"
+        );
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_no_api_key_or_bearer_token() {
+        let url = "https://example.com";
+        let email = Email::new()
+            .from("test@example.com")
+            .to("test@example.com")
+            .subject("test subject")
+            .text("test text");
+        let result = email.send(url, None, None).await;
+        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "API key or bearer token is required"
+        );
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_api_key() {
+        let url = "https://example.com";
+        let email = Email::new()
+            .from("test@example.com")
+            .to("test@example.com")
+            .subject("test subject")
+            .text("test text");
+        let result = email.send(url, Some(""), None).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "API key is empty");
+    }
+
+    #[tokio::test]
+    async fn email_send_fails_with_empty_bearer_token() {
+        let url = "https://example.com";
+        let email = Email::new()
+            .from("test@example.com")
+            .to("test@example.com")
+            .subject("test subject")
+            .text("test text");
+        let result = email.send(url, None, Some("")).await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().to_string(), "Bearer token is empty");
+    }
+
+    fn setup_email() -> Email {
+        Email::new()
+            .from("test@example.com")
+            .to("test@example.com")
+            .subject("test subject")
+            .text("test text")
+    }
+
+    #[tokio::test]
+    async fn email_send_succeeds_with_200() {
+        let mock_server = MockServer::start().await;
+        let url = mock_server.uri();
+        let email = setup_email();
+        let response_body = EmailResponse {
+            success: true,
+            errors: Vec::new(),
+        };
+        let response_template = ResponseTemplate::new(200).set_body_json(response_body);
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .and(header("Api-Token", "1234"))
+            .respond_with(response_template)
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        let result = email.send(url.as_str(), Some("1234"), None).await;
+        assert_eq!(result.is_ok(), true);
+        assert_eq!(result.unwrap(), true);
+    }
+
+    #[tokio::test]
+    async fn email_send_succeeds_with_400() {
+        let mock_server = MockServer::start().await;
+        let url = mock_server.uri();
+        let email = setup_email();
+        let error_message = "Bad request. Fix errors listed in response before retrying.";
+        let response_body = EmailResponse {
+            success: false,
+            errors: vec![error_message.to_string()],
+        };
+        let response_template = ResponseTemplate::new(400).set_body_json(response_body);
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .and(header("Api-Token", "1234"))
+            .respond_with(response_template)
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        let result = email.send(url.as_str(), Some("1234"), None).await;
+        assert_eq!(result.is_err(), true);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to send email: {}", error_message)
+        );
+    }
+
+    #[tokio::test]
+    async fn email_send_succeeds_with_401() {
+        let mock_server = MockServer::start().await;
+        let url = mock_server.uri();
+        let email = setup_email();
+        let error_message = "Unauthorized. Make sure you are sending correct credentials with the request before retrying.";
+        let response_body = EmailResponse {
+            success: false,
+            errors: vec![error_message.to_string()],
+        };
+        let response_template = ResponseTemplate::new(401).set_body_json(response_body);
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .and(header("Api-Token", "1234"))
+            .respond_with(response_template)
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        let result = email.send(url.as_str(), Some("1234"), None).await;
+        assert_eq!(result.is_err(), true);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to send email: {}", error_message)
+        );
+    }
+
+    #[tokio::test]
+    async fn email_send_succeeds_with_403() {
+        let mock_server = MockServer::start().await;
+        let url = mock_server.uri();
+        let email = setup_email();
+        let error_message = "Forbidden. Make sure domain verification process is completed.";
+        let response_body = EmailResponse {
+            success: false,
+            errors: vec![error_message.to_string()],
+        };
+        let response_template = ResponseTemplate::new(403).set_body_json(response_body);
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .and(header("Api-Token", "1234"))
+            .respond_with(response_template)
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        let result = email.send(url.as_str(), Some("1234"), None).await;
+        assert_eq!(result.is_err(), true);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to send email: {}", error_message)
+        );
+    }
+
+    #[tokio::test]
+    async fn email_send_succeeds_with_500() {
+        let mock_server = MockServer::start().await;
+        let url = mock_server.uri();
+        let email = setup_email();
+        let error_message =
+            "Internal error. Mail was not delivered. Retry later or contact support.";
+        let response_body = EmailResponse {
+            success: false,
+            errors: vec![error_message.to_string()],
+        };
+        let response_template = ResponseTemplate::new(500).set_body_json(response_body);
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .and(header("Api-Token", "1234"))
+            .respond_with(response_template)
+            .expect(1)
+            .mount(&mock_server)
+            .await;
+        let result = email.send(url.as_str(), Some("1234"), None).await;
+        assert_eq!(result.is_err(), true);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            format!("Failed to send email: {}", error_message)
+        );
     }
 }
