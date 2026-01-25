@@ -338,9 +338,25 @@ impl Email {
         self
     }
 
+    /// Adds multiple CC recipients.
+    pub fn ccs(mut self, ccs: Vec<&str>) -> Self {
+        for cc in ccs {
+            self.cc.push(Address::from_str(cc).unwrap());
+        }
+        self
+    }
+
     /// Adds a CC recipient.
     pub fn cc(mut self, cc: &str) -> Self {
         self.cc.push(Address::from_str(cc).unwrap());
+        self
+    }
+
+    /// Adds multiple BCC recipients.
+    pub fn bccs(mut self, bccs: Vec<&str>) -> Self {
+        for bcc in bccs {
+            self.bcc.push(Address::from_str(bcc).unwrap());
+        }
         self
     }
 
@@ -507,4 +523,511 @@ pub struct EmailResponse {
     pub success: bool,
     /// List of error messages, if any.
     pub errors: Vec<String>,
+}
+
+/// Represents a request for a single email within a batch.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct BatchEmailRequest {
+    pub from: Address,
+    pub to: Address,
+    pub cc: Vec<Address>,
+    pub bcc: Vec<Address>,
+    pub reply_to: Address,
+    pub subject: String,
+    pub html: String,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub headers: HashMap<String, Header>,
+    pub category: String,
+    pub custom_variables: HashMap<String, String>,
+    pub template_uuid: String,
+    pub template_variables: HashMap<String, String>,
+}
+
+impl BatchEmailRequest {
+    /// Creates a new empty `BatchEmailRequest`.
+    pub fn new() -> Self {
+        Self {
+            from: Address::new(),
+            to: Address::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            reply_to: Address::new(),
+            subject: String::new(),
+            html: String::new(),
+            text: String::new(),
+            attachments: Vec::new(),
+            headers: HashMap::new(),
+            category: String::new(),
+            custom_variables: HashMap::new(),
+            template_uuid: String::new(),
+            template_variables: HashMap::new(),
+        }
+    }
+
+    /// Sets the sender address for this request.
+    pub fn from(mut self, from: &str) -> Self {
+        self.from = Address::from_str(from).unwrap();
+        self
+    }
+
+    /// Sets the recipient address for this request.
+    pub fn to(mut self, to: &str) -> Self {
+        self.to = Address::from_str(to).unwrap();
+        self
+    }
+
+    /// Adds multiple CC recipients.
+    pub fn ccs(mut self, ccs: Vec<&str>) -> Self {
+        for cc in ccs {
+            self.cc.push(Address::from_str(cc).unwrap());
+        }
+        self
+    }
+
+    /// Adds a single CC recipient.
+    pub fn cc(mut self, cc: &str) -> Self {
+        self.cc.push(Address::from_str(cc).unwrap());
+        self
+    }
+
+    /// Adds multiple BCC recipients.
+    pub fn bccs(mut self, bccs: Vec<&str>) -> Self {
+        for bcc in bccs {
+            self.bcc.push(Address::from_str(bcc).unwrap());
+        }
+        self
+    }
+
+    /// Adds a single BCC recipient.
+    pub fn bcc(mut self, bcc: &str) -> Self {
+        self.bcc.push(Address::from_str(bcc).unwrap());
+        self
+    }
+
+    /// Sets the Reply-To address.
+    pub fn reply_to(mut self, reply_to: &str) -> Self {
+        self.reply_to = Address::from_str(reply_to).unwrap();
+        self
+    }
+
+    /// Sets the subject of the email.
+    pub fn subject(mut self, subject: &str) -> Self {
+        self.subject = subject.to_string();
+        self
+    }
+
+    /// Sets the HTML content of the email.
+    pub fn html(mut self, html: &str) -> Self {
+        self.html = html.to_string();
+        self
+    }
+
+    /// Sets the plain text content of the email.
+    pub fn text(mut self, text: &str) -> Self {
+        self.text = text.to_string();
+        self
+    }
+
+    /// Sets the attachments for the email.
+    pub fn attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
+    }
+
+    /// Adds a single attachment.
+    pub fn attachment(mut self, attachment: Attachment) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    /// Sets multiple headers.
+    pub fn headers(mut self, headers: Vec<Header>) -> Self {
+        for header in headers {
+            self.headers.insert(header.key.clone(), header);
+        }
+        self
+    }
+
+    /// Adds a single header.
+    pub fn header(mut self, key: &str, value: &str) -> Self {
+        self.headers
+            .insert(key.to_string(), Header::new().key(key).value(value));
+        self
+    }
+
+    /// Sets the category of the email.
+    pub fn category(mut self, category: &str) -> Self {
+        self.category = category.to_string();
+        self
+    }
+
+    /// Sets custom variables for the email.
+    pub fn custom_variables(mut self, custom_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in custom_variables {
+            self.custom_variables
+                .insert(key.to_string(), value.to_string().to_string());
+        }
+        self
+    }
+
+    /// Adds a single custom variable.
+    pub fn custom_variable(mut self, key: &str, value: &str) -> Self {
+        self.custom_variables
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// Sets the template UUID to use.
+    pub fn template_uuid(mut self, template_uuid: &str) -> Self {
+        self.template_uuid = template_uuid.to_string();
+        self
+    }
+
+    /// Sets template variables.
+    pub fn template_variables(mut self, template_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in template_variables {
+            self.template_variables
+                .insert(key.to_string(), value.to_string().to_string());
+        }
+        self
+    }
+
+    /// Adds a single template variable.
+    pub fn template_variable(mut self, key: &str, value: &str) -> Self {
+        self.template_variables
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+}
+
+/// Represents a batch of emails to be sent.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct BatchEmail {
+    pub from: Address,
+    pub reply_to: Address,
+    pub subject: String,
+    pub html: String,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub headers: HashMap<String, Header>,
+    pub category: String,
+    pub custom_variables: HashMap<String, String>,
+    pub template_uuid: String,
+    pub template_variables: HashMap<String, String>,
+    pub requests: Vec<BatchEmailRequest>,
+}
+
+impl BatchEmail {
+    /// Creates a new empty `BatchEmail`.
+    pub fn new() -> Self {
+        Self {
+            from: Address::new(),
+            reply_to: Address::new(),
+            subject: String::new(),
+            html: String::new(),
+            text: String::new(),
+            attachments: Vec::new(),
+            headers: HashMap::new(),
+            category: String::new(),
+            custom_variables: HashMap::new(),
+            template_uuid: String::new(),
+            template_variables: HashMap::new(),
+            requests: Vec::new(),
+        }
+    }
+
+    /// Sets the sender address for the batch.
+    pub fn from(mut self, from: &str) -> Self {
+        self.from = Address::from_str(from).unwrap();
+        self
+    }
+
+    /// Sets the Reply-To address for the batch.
+    pub fn reply_to(mut self, reply_to: &str) -> Self {
+        self.reply_to = Address::from_str(reply_to).unwrap();
+        self
+    }
+
+    /// Sets the subject for the batch.
+    pub fn subject(mut self, subject: &str) -> Self {
+        self.subject = subject.to_string();
+        self
+    }
+
+    /// Sets the HTML content for the batch.
+    pub fn html(mut self, html: &str) -> Self {
+        self.html = html.to_string();
+        self
+    }
+
+    /// Sets the plain text content for the batch.
+    pub fn text(mut self, text: &str) -> Self {
+        self.text = text.to_string();
+        self
+    }
+
+    /// Sets the attachments for the batch.
+    pub fn attachments(mut self, attachments: Vec<Attachment>) -> Self {
+        self.attachments = attachments;
+        self
+    }
+
+    /// Adds a single attachment to the batch.
+    pub fn attachment(mut self, attachment: Attachment) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    /// Sets multiple headers for the batch.
+    pub fn headers(mut self, headers: Vec<Header>) -> Self {
+        for header in headers {
+            self.headers.insert(header.key.clone(), header);
+        }
+        self
+    }
+
+    /// Adds a single header to the batch.
+    pub fn header(mut self, key: &str, value: &str) -> Self {
+        self.headers
+            .insert(key.to_string(), Header::new().key(key).value(value));
+        self
+    }
+
+    /// Sets the category for the batch.
+    pub fn category(mut self, category: &str) -> Self {
+        self.category = category.to_string();
+        self
+    }
+
+    /// Sets custom variables for the batch.
+    pub fn custom_variables(mut self, custom_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in custom_variables {
+            self.custom_variables
+                .insert(key.to_string(), value.to_string().to_string());
+        }
+        self
+    }
+
+    /// Adds a single custom variable to the batch.
+    pub fn custom_variable(mut self, key: &str, value: &str) -> Self {
+        self.custom_variables
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// Sets the template UUID for the batch.
+    pub fn template_uuid(mut self, template_uuid: &str) -> Self {
+        self.template_uuid = template_uuid.to_string();
+        self
+    }
+
+    /// Sets template variables for the batch.
+    pub fn template_variables(mut self, template_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in template_variables {
+            self.template_variables
+                .insert(key.to_string(), value.to_string().to_string());
+        }
+        self
+    }
+
+    /// Adds a single template variable to the batch.
+    pub fn template_variable(mut self, key: &str, value: &str) -> Self {
+        self.template_variables
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// Sets the requests for the batch.
+    pub fn requests(mut self, requests: Vec<BatchEmailRequest>) -> Self {
+        self.requests = requests;
+        self
+    }
+
+    /// Adds a single request to the batch.
+    pub fn request(mut self, request: BatchEmailRequest) -> Self {
+        self.requests.push(request);
+        self
+    }
+
+    /// Sends the batch email using the Mailtrap API.
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - Optional base URL of the Mailtrap API.
+    /// * `api_key` - Optional API Token for authentication.
+    /// * `bearer_token` - Optional Bearer Token for authentication.
+    ///
+    /// One of `api_key` or `bearer_token` must be provided.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(true)` if the batch was sent successfully, or an `Error` if validation failed or the API returned an error.
+    pub async fn send(
+        &self,
+        url: Option<&str>,
+        api_key: Option<&str>,
+        bearer_token: Option<&str>,
+    ) -> Result<bool, Error> {
+        let url = match url {
+            Some(url) => {
+                if url.is_empty() {
+                    return Err(anyhow!("URL is empty"));
+                }
+
+                let url = match Url::parse(url) {
+                    Ok(url) => url,
+                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
+                };
+                url
+            }
+            None => {
+                let url = match Url::parse(DEFAULT_URL) {
+                    Ok(url) => url,
+                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
+                };
+                url
+            }
+        };
+
+        if api_key.is_none() && bearer_token.is_none() {
+            return Err(anyhow!("API key or bearer token is required"));
+        }
+
+        if api_key.is_some_and(|key| key.is_empty()) {
+            return Err(anyhow!("API key is empty"));
+        }
+
+        if bearer_token.is_some_and(|token| token.is_empty()) {
+            return Err(anyhow!("Bearer token is empty"));
+        }
+
+        if self.from.email.is_empty() {
+            return Err(anyhow!("From email is empty"));
+        }
+
+        if self.reply_to.email.is_empty() {
+            return Err(anyhow!("Reply-To email is empty"));
+        }
+
+        if self.subject.is_empty() {
+            return Err(anyhow!("Subject is empty"));
+        }
+
+        if self.text.is_empty() && self.html.is_empty() {
+            return Err(anyhow!("Text or HTML is empty"));
+        }
+
+        if self.category.is_empty() {
+            return Err(anyhow!("Category is empty"));
+        }
+
+        if self.template_uuid.is_empty() {
+            return Err(anyhow!("Template UUID is empty"));
+        }
+
+        if self.requests.is_empty() {
+            return Err(anyhow!("Requests are empty"));
+        }
+
+        for request in &self.requests {
+            if request.from.email.is_empty() {
+                return Err(anyhow!("Request from email is empty"));
+            }
+            if request.to.email.is_empty() {
+                return Err(anyhow!("Request to email is empty"));
+            }
+            if request.reply_to.email.is_empty() {
+                return Err(anyhow!("Request reply-to email is empty"));
+            }
+            if request.subject.is_empty() {
+                return Err(anyhow!("Request subject is empty"));
+            }
+            if request.text.is_empty() && request.html.is_empty() {
+                return Err(anyhow!("Request text or HTML is empty"));
+            }
+            if request.category.is_empty() {
+                return Err(anyhow!("Request category is empty"));
+            }
+            if request.template_uuid.is_empty() {
+                return Err(anyhow!("Request template UUID is empty"));
+            }
+        }
+
+        let client = Client::new();
+        let mut request = client.request(Method::POST, format!("{}api/batch", url));
+
+        if api_key.is_some() {
+            request = request.header("Api-Token", api_key.unwrap());
+        }
+
+        if bearer_token.is_some() {
+            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
+        }
+
+        let response = match request.json(&self).send().await {
+            Ok(response) => response,
+            Err(e) => return Err(anyhow!("Failed to send batch email: {}", e)),
+        };
+
+        let status = response.status();
+
+        let body = match response.json::<BatchEmailResponse>().await {
+            Ok(body) => body,
+            Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
+        };
+
+        if !status.is_success() {
+            return Err(anyhow!(
+                "Failed to send batch email: {}",
+                body.errors.join(": ")
+            ));
+        }
+
+        Ok(body.success)
+    }
+}
+
+/// Represents the response for a single email in a batch.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct BatchEmailInnerResponse {
+    /// Indicates if the operation was successful.
+    pub success: bool,
+    /// List of message IDs.
+    pub message_ids: Vec<String>,
+    /// List of error messages, if any.
+    pub errors: Vec<String>,
+}
+
+impl BatchEmailInnerResponse {
+    /// Creates a new empty `BatchEmailInnerResponse`.
+    pub fn new() -> Self {
+        Self {
+            success: false,
+            message_ids: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+}
+
+/// Represents the response from the Mailtrap API for a batch email request.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct BatchEmailResponse {
+    /// Indicates if the overall operation was successful.
+    pub success: bool,
+    /// List of responses for each email in the batch.
+    pub responses: Vec<BatchEmailInnerResponse>,
+    /// List of global error messages, if any.
+    pub errors: Vec<String>,
+}
+
+impl BatchEmailResponse {
+    /// Creates a new empty `BatchEmailResponse`.
+    pub fn new() -> Self {
+        Self {
+            success: false,
+            responses: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
 }

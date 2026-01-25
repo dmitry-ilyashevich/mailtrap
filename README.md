@@ -8,7 +8,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-mailtrap = "0.1.0"
+mailtrap = "0.1.2"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -89,14 +89,59 @@ async fn main() {
 }
 ```
 
+## Batch Sending and Templates
+
+You can send emails to multiple recipients in a batch, and use templates with variable substitution.
+
+```rust,no_run
+use mailtrap::{BatchEmail, BatchEmailRequest};
+
+#[tokio::main]
+async fn main() {
+    // Create a request for a specific recipient
+    let request1 = BatchEmailRequest::new()
+        .to("recipient1@example.com")
+        .template_variable("user_name", "Alice");
+
+    let request2 = BatchEmailRequest::new()
+        .to("recipient2@example.com")
+        .template_variable("user_name", "Bob");
+
+    // Create the batch email
+    let batch_email = BatchEmail::new()
+        .from("sender@example.com")
+        .template_uuid("YOUR_TEMPLATE_UUID")
+        .request(request1)
+        .request(request2);
+
+    let res = batch_email.send(
+        None,
+        Some("YOUR_API_TOKEN"),
+        None
+    ).await;
+
+    match res {
+        Ok(success) => {
+            if success {
+                println!("Batch email sent successfully!");
+            } else {
+                println!("Failed to send batch email.");
+            }
+        }
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
 ## Features
 
 - **Simple Builder API**: Create emails with a fluent interface.
 - **Multiple Content Types**: Support for both plain text and HTML content.
 - **Attachments**: Easy support for file attachments with customizable content type and disposition.
 - **Custom Headers**: Add any custom headers to your emails.
+- **Batch Sending**: Send emails to multiple recipients in a single API call.
+- **Templates**: Support for Mailtrap templates with variables.
 - **Categories**: Tag your emails with categories for analytics.
-- **Async/Await**: Built on `reqwest` and `tokio` for non-blocking I/O.
 
 ## License
 
