@@ -8,7 +8,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-mailtrap = "0.1.2"
+mailtrap = "0.1.3"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -101,10 +101,12 @@ async fn main() {
     // Create a request for a specific recipient
     let request1 = BatchEmailRequest::new()
         .to("recipient1@example.com")
+        .template_uuid("YOUR_TEMPLATE_UUID")
         .template_variable("user_name", "Alice");
 
     let request2 = BatchEmailRequest::new()
         .to("recipient2@example.com")
+        .template_uuid("YOUR_TEMPLATE_UUID")
         .template_variable("user_name", "Bob");
 
     // Create the batch email
