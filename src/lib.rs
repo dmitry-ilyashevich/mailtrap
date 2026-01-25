@@ -30,7 +30,7 @@
 //!     // send returns a Result<bool, Error>
 //!     // You need to provide the API endpoint and your API token.
 //!     let res = email.send(
-//!         "https://send.api.mailtrap.io/",
+//!         Some("https://send.api.mailtrap.io/"),
 //!         Some("YOUR_API_TOKEN"),
 //!         None
 //!     ).await;

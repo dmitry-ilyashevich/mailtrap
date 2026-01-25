@@ -32,7 +32,7 @@ async fn main() {
     // You need to provide the API endpoint and your API token.
     // The API endpoint is usually "https://send.api.mailtrap.io/" for production.
     let res = email.send(
-        "https://send.api.mailtrap.io/",
+        None,
         Some("YOUR_API_TOKEN"),
         None
     ).await;
@@ -80,7 +80,7 @@ async fn main() {
         .category("integration-test");
 
     let res = email.send(
-        "https://send.api.mailtrap.io/",
+        None,
         Some("YOUR_API_TOKEN"),
         None
     ).await;
