@@ -8,7 +8,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-mailtrap = "0.1.3"
+mailtrap = "0.2.0"
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -128,6 +128,40 @@ async fn main() {
                 println!("Batch email sent successfully!");
             } else {
                 println!("Failed to send batch email.");
+            }
+        }
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
+## Account Access
+
+You can manage and inspect account access permissions using the `Access` client.
+
+```rust,no_run
+use mailtrap::Access;
+
+#[tokio::main]
+async fn main() {
+    let access = Access::new();
+    let account_id = "YOUR_ACCOUNT_ID";
+
+    // list returns a Result<Vec<AccessRecord>, Error>
+    let res = access.list(
+        None, // Use default API URL
+        Some("YOUR_API_TOKEN"),
+        None, // Or use Bearer token if preferred
+        account_id,
+        None, // Optional: Filter by domain_ids
+        None, // Optional: Filter by inbox_ids
+        None  // Optional: Filter by project_ids
+    ).await;
+
+    match res {
+        Ok(records) => {
+            for record in records {
+                println!("Access Record: {:?}", record);
             }
         }
         Err(e) => eprintln!("Error: {}", e),
