@@ -109,6 +109,11 @@ fn new_list_response() -> String {
     .to_string()
 }
 
+#[cfg(test)]
+fn new_remove_response() -> String {
+    json!(AccessRemoveResponse { id: 1 }).to_string()
+}
+
 #[tokio::test]
 async fn access_list_fails_with_no_api_key_or_bearer_token() {
     let access = Access::new();
@@ -367,4 +372,228 @@ async fn access_list_fails_with_403() {
         result.unwrap_err().to_string(),
         "Failed to get access list: Forbidden"
     );
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_no_api_key_or_bearer_token() {
+    let access = Access::new();
+    let result = access
+        .remove(None, None, None, "1234567890", "1234567890")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "API key or bearer token is required"
+    );
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_empty_api_key() {
+    let access = Access::new();
+    let result = access
+        .remove(None, Some(""), None, "1234567890", "1234567890")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(result.unwrap_err().to_string(), "API key is empty");
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_empty_bearer_token() {
+    let access = Access::new();
+    let result = access
+        .remove(None, None, Some(""), "1234567890", "1234567890")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(result.unwrap_err().to_string(), "Bearer token is empty");
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_empty_account_id() {
+    let access = Access::new();
+    let result = access
+        .remove(None, Some("1234"), None, "", "1234567890")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(result.unwrap_err().to_string(), "Account ID is empty");
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_empty_account_access_id() {
+    let access = Access::new();
+    let result = access
+        .remove(None, Some("1234"), None, "1234567890", "")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Account access ID is empty"
+    );
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_empty_url() {
+    let access = Access::new();
+    let result = access
+        .remove(Some(""), Some("1234"), None, "1234567890", "1234567890")
+        .await;
+    assert!(result.is_err());
+    assert_eq!(result.unwrap_err().to_string(), "URL is empty");
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_401() {
+    let mock_server = MockServer::start().await;
+    let url = mock_server.uri();
+    let access = Access::new();
+    let account_id = "1234567890";
+    let account_access_id = "1234567890";
+    let response_body = AccessErrorResponse {
+        error: "Unauthorized".to_string(),
+    };
+    let response_template = ResponseTemplate::new(401).set_body_json(response_body);
+    Mock::given(method("DELETE"))
+        .and(path(
+            format!(
+                "/api/accounts/{}/account_accesses/{}",
+                account_id, account_access_id
+            )
+            .as_str(),
+        ))
+        .and(header("Api-Token", "1234"))
+        .respond_with(response_template)
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = access
+        .remove(
+            Some(url.as_str()),
+            Some("1234"),
+            None,
+            account_id,
+            account_access_id,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Failed to remove access: Unauthorized"
+    );
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_403() {
+    let mock_server = MockServer::start().await;
+    let url = mock_server.uri();
+    let access = Access::new();
+    let account_id = "1234567890";
+    let account_access_id = "1234567890";
+    let response_body = AccessErrorsResponse {
+        errors: vec!["Forbidden".to_string()],
+    };
+    let response_template = ResponseTemplate::new(403).set_body_json(response_body);
+    Mock::given(method("DELETE"))
+        .and(path(
+            format!(
+                "/api/accounts/{}/account_accesses/{}",
+                account_id, account_access_id
+            )
+            .as_str(),
+        ))
+        .and(header("Api-Token", "1234"))
+        .respond_with(response_template)
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = access
+        .remove(
+            Some(url.as_str()),
+            Some("1234"),
+            None,
+            account_id,
+            account_access_id,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Failed to remove access: Forbidden"
+    );
+}
+
+#[tokio::test]
+async fn access_remove_fails_with_404() {
+    let mock_server = MockServer::start().await;
+    let url = mock_server.uri();
+    let access = Access::new();
+    let account_id = "1234567890";
+    let account_access_id = "1234567890";
+    let response_body = AccessErrorResponse {
+        error: "Not Found".to_string(),
+    };
+    let response_template = ResponseTemplate::new(404).set_body_json(response_body);
+    Mock::given(method("DELETE"))
+        .and(path(
+            format!(
+                "/api/accounts/{}/account_accesses/{}",
+                account_id, account_access_id
+            )
+            .as_str(),
+        ))
+        .and(header("Api-Token", "1234"))
+        .respond_with(response_template)
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = access
+        .remove(
+            Some(url.as_str()),
+            Some("1234"),
+            None,
+            account_id,
+            account_access_id,
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Failed to remove access: Not Found"
+    );
+}
+
+#[tokio::test]
+async fn access_remove_succeeds_with_200() {
+    let mock_server = MockServer::start().await;
+    let url = mock_server.uri();
+    let access = Access::new();
+    let account_id = "1234567890";
+    let account_access_id = "1234567890";
+    let response_body = new_remove_response();
+    let response_template =
+        ResponseTemplate::new(200).set_body_bytes(response_body.as_bytes().to_vec());
+    Mock::given(method("DELETE"))
+        .and(path(
+            format!(
+                "/api/accounts/{}/account_accesses/{}",
+                account_id, account_access_id
+            )
+            .as_str(),
+        ))
+        .and(header("Api-Token", "1234"))
+        .respond_with(response_template)
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = access
+        .remove(
+            Some(url.as_str()),
+            Some("1234"),
+            None,
+            account_id,
+            account_access_id,
+        )
+        .await;
+    assert!(result.is_ok());
+    let response = result.unwrap();
+    let expected: AccessRemoveResponse = serde_json::from_slice(&response_body.as_bytes()).unwrap();
+    assert_eq!(response, expected);
 }

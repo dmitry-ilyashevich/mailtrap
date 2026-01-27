@@ -169,6 +169,31 @@ async fn main() {
 }
 ```
 
+### Remove Access
+
+```rust,no_run
+use mailtrap::Access;
+
+#[tokio::main]
+async fn main() {
+    let access = Access::new();
+
+    // remove returns a Result<AccessRemoveResponse, Error>
+    let res = access.remove(
+        None, // Use default API URL
+        Some("YOUR_API_TOKEN"),
+        None, // Or use Bearer token if preferred
+        "YOUR_ACCOUNT_ID",
+        "ACCESS_ID_TO_REMOVE"
+    ).await;
+
+    match res {
+        Ok(response) => println!("Removed access with ID: {}", response.id),
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
 ## Features
 
 - **Simple Builder API**: Create emails with a fluent interface.
