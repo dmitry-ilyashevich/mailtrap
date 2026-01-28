@@ -194,6 +194,38 @@ async fn main() {
 }
 ```
 
+## Accounts
+
+You can list all accounts available to the authenticated user using the `Accounts` client.
+
+```rust,no_run
+use mailtrap::Accounts;
+
+#[tokio::main]
+async fn main() {
+    let accounts_client = Accounts::new();
+
+    // list returns a Result<Vec<Account>, Error>
+    let res = accounts_client.list(
+        None, // Use default API URL
+        Some("YOUR_API_TOKEN"),
+        None, // Or use Bearer token if preferred
+    ).await;
+
+    match res {
+        Ok(accounts) => {
+            for account in accounts {
+                println!("Account: ID={}, Name={}", account.id, account.name);
+                for level in account.access_levels {
+                    println!(" - Access Level: {}", level);
+                }
+            }
+        }
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
 ## Features
 
 - **Simple Builder API**: Create emails with a fluent interface.
