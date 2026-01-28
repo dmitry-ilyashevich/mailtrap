@@ -8,8 +8,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-mailtrap = "0.2.0"
-tokio = { version = "1", features = ["full"] }
+mailtrap = "0.3.1"
 ```
 
 ## Usage
@@ -235,6 +234,8 @@ async fn main() {
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
 - **Templates**: Support for Mailtrap templates with variables.
 - **Categories**: Tag your emails with categories for analytics.
+- **Account Management**: List all accounts available to the authenticated user.
+- **Access Control**: Manage and inspect account access permissions.
 
 ## License
 
