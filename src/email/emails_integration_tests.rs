@@ -307,7 +307,7 @@ fn email_set_attachments() {
 fn email_set_headers() {
     let email = Email::new().headers(vec![Header::new().key("test").value("test")]);
     assert_eq!(email.headers.len(), 1);
-    assert_eq!(email.headers.get("test").unwrap().value, "test");
+    assert_eq!(email.headers.get("test").unwrap(), "test");
 }
 
 #[test]
@@ -317,11 +317,20 @@ fn email_set_header() {
 
     let header = email.headers.get("test");
     assert!(header.is_some());
+    assert_eq!(header, Some(&"test".to_string()));
+}
 
-    let header = header.unwrap();
-    assert_eq!(header.to_string(), "test: test");
-    assert_eq!(header.key, "test");
-    assert_eq!(header.value, "test");
+#[test]
+fn email_serializes_headers_as_string_map() {
+    let email = Email::new().header("X-Test", "test");
+    let json = serde_json::to_value(&email).unwrap();
+    assert_eq!(json["headers"], json!({ "X-Test": "test" }));
+}
+
+#[test]
+fn email_omits_empty_headers() {
+    let json = serde_json::to_value(&Email::new()).unwrap();
+    assert!(json.get("headers").is_none());
 }
 
 #[test]
@@ -638,13 +647,19 @@ fn batch_email_set_attachment() {
 fn batch_email_set_headers() {
     let batch_email = BatchEmail::new().headers(vec![Header::new().key("test").value("test")]);
     assert_eq!(batch_email.headers.len(), 1);
-    assert_eq!(batch_email.headers.get("test").unwrap().value, "test");
+    assert_eq!(batch_email.headers.get("test").unwrap(), "test");
 }
 
 #[test]
 fn batch_email_set_header() {
     let batch_email = BatchEmail::new().header("test", "test");
     assert_eq!(batch_email.headers.len(), 1);
+}
+
+#[test]
+fn batch_email_omits_empty_headers() {
+    let json = serde_json::to_value(&BatchEmail::new()).unwrap();
+    assert!(json.get("headers").is_none());
 }
 
 #[test]
@@ -786,13 +801,26 @@ fn batch_request_set_headers() {
     let batch_request =
         BatchEmailRequest::new().headers(vec![Header::new().key("test").value("test")]);
     assert_eq!(batch_request.headers.len(), 1);
-    assert_eq!(batch_request.headers.get("test").unwrap().value, "test");
+    assert_eq!(batch_request.headers.get("test").unwrap(), "test");
 }
 
 #[test]
 fn batch_request_set_header() {
     let batch_request = BatchEmailRequest::new().header("test", "test");
     assert_eq!(batch_request.headers.len(), 1);
+}
+
+#[test]
+fn batch_request_serializes_headers_as_string_map() {
+    let batch_request = BatchEmailRequest::new().header("X-Test", "test");
+    let json = serde_json::to_value(&batch_request).unwrap();
+    assert_eq!(json["headers"], json!({ "X-Test": "test" }));
+}
+
+#[test]
+fn batch_request_omits_empty_headers() {
+    let json = serde_json::to_value(&BatchEmailRequest::new()).unwrap();
+    assert!(json.get("headers").is_none());
 }
 
 #[test]

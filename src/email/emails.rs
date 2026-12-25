@@ -302,7 +302,8 @@ pub struct Email {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Address>,
     pub attachments: Vec<Attachment>,
-    pub headers: HashMap<String, Header>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub headers: HashMap<String, String>,
     pub subject: String,
     pub html: String,
     pub text: String,
@@ -390,15 +391,14 @@ impl Email {
     /// Sets multiple headers from a vector.
     pub fn headers(mut self, headers: Vec<Header>) -> Self {
         for header in headers {
-            self.headers.insert(header.key.clone(), header);
+            self.headers.insert(header.key, header.value);
         }
         self
     }
 
     /// Adds a single header.
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.headers
-            .insert(key.to_string(), Header::new().key(key).value(value));
+        self.headers.insert(key.to_string(), value.to_string());
         self
     }
 
@@ -558,7 +558,8 @@ pub struct BatchEmailRequest {
     pub html: String,
     pub text: String,
     pub attachments: Vec<Attachment>,
-    pub headers: HashMap<String, Header>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub headers: HashMap<String, String>,
     pub category: String,
     pub custom_variables: HashMap<String, String>,
     pub template_uuid: String,
@@ -673,15 +674,14 @@ impl BatchEmailRequest {
     /// Sets multiple headers.
     pub fn headers(mut self, headers: Vec<Header>) -> Self {
         for header in headers {
-            self.headers.insert(header.key.clone(), header);
+            self.headers.insert(header.key, header.value);
         }
         self
     }
 
     /// Adds a single header.
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.headers
-            .insert(key.to_string(), Header::new().key(key).value(value));
+        self.headers.insert(key.to_string(), value.to_string());
         self
     }
 
@@ -740,7 +740,8 @@ pub struct BatchEmail {
     pub html: String,
     pub text: String,
     pub attachments: Vec<Attachment>,
-    pub headers: HashMap<String, Header>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub headers: HashMap<String, String>,
     pub category: String,
     pub custom_variables: HashMap<String, String>,
     pub template_uuid: String,
@@ -812,15 +813,14 @@ impl BatchEmail {
     /// Sets multiple headers for the batch.
     pub fn headers(mut self, headers: Vec<Header>) -> Self {
         for header in headers {
-            self.headers.insert(header.key.clone(), header);
+            self.headers.insert(header.key, header.value);
         }
         self
     }
 
     /// Adds a single header to the batch.
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.headers
-            .insert(key.to_string(), Header::new().key(key).value(value));
+        self.headers.insert(key.to_string(), value.to_string());
         self
     }
 
