@@ -334,6 +334,35 @@ fn email_omits_empty_headers() {
 }
 
 #[test]
+fn email_serializes_only_set_fields() {
+    let email = Email::new()
+        .from("from@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t");
+    let json = serde_json::to_value(&email).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "from": { "email": "from@example.com" },
+            "to": [{ "email": "to@example.com" }],
+            "subject": "s",
+            "text": "t"
+        })
+    );
+}
+
+#[test]
+fn address_serializes_name_when_set() {
+    let email = Email::new().from("\"Sender\" <from@example.com>");
+    let json = serde_json::to_value(&email).unwrap();
+    assert_eq!(
+        json["from"],
+        json!({ "name": "Sender", "email": "from@example.com" })
+    );
+}
+
+#[test]
 fn email_set_text() {
     let email = Email::new().text("test text");
     assert_eq!(email.text, "test text");
@@ -663,6 +692,26 @@ fn batch_email_omits_empty_headers() {
 }
 
 #[test]
+fn batch_email_serializes_only_set_fields() {
+    let batch_email = BatchEmail::new().from("from@example.com").request(
+        BatchEmailRequest::new()
+            .from("from@example.com")
+            .to("to@example.com"),
+    );
+    let json = serde_json::to_value(&batch_email).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "from": { "email": "from@example.com" },
+            "requests": [{
+                "from": { "email": "from@example.com" },
+                "to": [{ "email": "to@example.com" }]
+            }]
+        })
+    );
+}
+
+#[test]
 fn batch_email_set_custom_variables() {
     let batch_email = BatchEmail::new().custom_variables(vec![("test", "test")]);
     assert_eq!(batch_email.custom_variables.len(), 1);
@@ -821,6 +870,21 @@ fn batch_request_serializes_headers_as_string_map() {
 fn batch_request_omits_empty_headers() {
     let json = serde_json::to_value(&BatchEmailRequest::new()).unwrap();
     assert!(json.get("headers").is_none());
+}
+
+#[test]
+fn batch_request_serializes_only_set_fields() {
+    let batch_request = BatchEmailRequest::new()
+        .from("from@example.com")
+        .to("to@example.com");
+    let json = serde_json::to_value(&batch_request).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "from": { "email": "from@example.com" },
+            "to": [{ "email": "to@example.com" }]
+        })
+    );
 }
 
 #[test]

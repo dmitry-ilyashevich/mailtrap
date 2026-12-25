@@ -13,6 +13,7 @@ const DEFAULT_URL: &str = "https://send.api.mailtrap.io/";
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Address {
     /// The name associated with the email address.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// The email address itself.
     pub email: String,
@@ -297,16 +298,22 @@ impl Display for Header {
 pub struct Email {
     pub from: Address,
     pub to: Vec<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bcc: Vec<Address>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub headers: HashMap<String, String>,
     pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub html: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,
 }
 
@@ -550,19 +557,29 @@ pub struct EmailResponse {
 pub struct BatchEmailRequest {
     pub from: Address,
     pub to: Vec<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bcc: Vec<Address>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Address>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub html: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub headers: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub custom_variables: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub template_uuid: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub template_variables: HashMap<String, String>,
 }
 
@@ -736,15 +753,23 @@ pub struct BatchEmail {
     pub from: Address,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Address>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub html: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub headers: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub custom_variables: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub template_uuid: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub template_variables: HashMap<String, String>,
     pub requests: Vec<BatchEmailRequest>,
 }
