@@ -350,6 +350,7 @@ pub struct Email {
     pub attachments: Vec<Attachment>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub headers: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub subject: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub html: String,
@@ -357,6 +358,12 @@ pub struct Email {
     pub text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub custom_variables: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub template_uuid: String,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub template_variables: HashMap<String, String>,
 }
 
 impl Email {
@@ -374,6 +381,9 @@ impl Email {
             html: String::new(),
             text: String::new(),
             category: String::new(),
+            custom_variables: HashMap::new(),
+            template_uuid: String::new(),
+            template_variables: HashMap::new(),
         }
     }
 
@@ -452,26 +462,79 @@ impl Email {
     }
 
     /// Sets the subject of the email.
+    ///
+    /// Not allowed when the email uses a template (`template_uuid`): the template
+    /// provides it, and the API rejects the email.
     pub fn subject(mut self, subject: &str) -> Self {
         self.subject = subject.to_string();
         self
     }
 
     /// Sets the HTML content of the email.
+    ///
+    /// Not allowed when the email uses a template (`template_uuid`): the template
+    /// provides it, and the API rejects the email.
     pub fn html(mut self, html: &str) -> Self {
         self.html = html.to_string();
         self
     }
 
     /// Sets the plain text content of the email.
+    ///
+    /// Not allowed when the email uses a template (`template_uuid`): the template
+    /// provides it, and the API rejects the email.
     pub fn text(mut self, text: &str) -> Self {
         self.text = text.to_string();
         self
     }
 
     /// Sets the category of the email.
+    ///
+    /// Not allowed when the email uses a template (`template_uuid`): the template
+    /// provides it, and the API rejects the email.
     pub fn category(mut self, category: &str) -> Self {
         self.category = category.to_string();
+        self
+    }
+
+    /// Sets custom variables for the email.
+    pub fn custom_variables(mut self, custom_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in custom_variables {
+            self.custom_variables
+                .insert(key.to_string(), value.to_string());
+        }
+        self
+    }
+
+    /// Adds a single custom variable.
+    pub fn custom_variable(mut self, key: &str, value: &str) -> Self {
+        self.custom_variables
+            .insert(key.to_string(), value.to_string());
+        self
+    }
+
+    /// Sets the template UUID to use.
+    ///
+    /// The template provides the subject, text, HTML and category, so the API
+    /// rejects an email that also sets any of them.
+    pub fn template_uuid(mut self, template_uuid: &str) -> Self {
+        self.template_uuid = template_uuid.to_string();
+        self
+    }
+
+    /// Sets template variables.
+    pub fn template_variables(mut self, template_variables: Vec<(&str, &str)>) -> Self {
+        for (key, value) in template_variables {
+            self.template_variables
+                .insert(key.to_string(), value.to_string());
+        }
+        self
+    }
+
+    /// Adds a single template variable.
+    pub fn template_variable(mut self, key: &str, value: &str) -> Self {
+        self.template_variables
+            .insert(key.to_string(), value.to_string());
         self
     }
 
@@ -533,13 +596,14 @@ impl Email {
             return Err(anyhow!("From email is empty"));
         }
 
-        if self.subject.is_empty() {
-            return Err(anyhow!("Subject is empty"));
-        }
-
-        if self.text.is_empty() && self.html.is_empty() {
-            return Err(anyhow!("Text or HTML is empty"));
-        }
+        check_content(
+            &self.template_uuid,
+            &self.subject,
+            &self.text,
+            &self.html,
+            &self.category,
+        )
+        .map_err(|e| anyhow!("{}", e))?;
 
         if self.attachments.iter().any(|a| a.filename.is_empty()) {
             return Err(anyhow!("Attachment filename is empty"));
@@ -849,6 +913,38 @@ fn check_recipients(to: &[Address], cc: &[Address], bcc: &[Address]) -> Result<(
     Ok(())
 }
 
+/// Checks the message content the way the API does: a template provides the subject,
+/// text, HTML and category, so none of them may be set with one; without a template,
+/// a subject and text or HTML are required.
+fn check_content(
+    template: &str,
+    subject: &str,
+    text: &str,
+    html: &str,
+    category: &str,
+) -> Result<(), String> {
+    if !template.is_empty() {
+        for (name, value) in [
+            ("subject", subject),
+            ("text", text),
+            ("html", html),
+            ("category", category),
+        ] {
+            if !value.is_empty() {
+                return Err(format!("'{}' is not allowed with 'template_uuid'", name));
+            }
+        }
+        return Ok(());
+    }
+    if subject.is_empty() {
+        return Err("Subject is empty".to_string());
+    }
+    if text.is_empty() && html.is_empty() {
+        return Err("Text or HTML is empty".to_string());
+    }
+    Ok(())
+}
+
 /// Fields shared by every request in a batch. A request's own fields override these.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BatchBase {
@@ -1066,29 +1162,8 @@ impl BatchEmail {
             let html = own_or_base(&r.html, &base.html);
             let category = own_or_base(&r.category, &base.category);
 
-            if !template.is_empty() {
-                for (name, value) in [
-                    ("subject", subject),
-                    ("text", text),
-                    ("html", html),
-                    ("category", category),
-                ] {
-                    if !value.is_empty() {
-                        return Err(anyhow!(
-                            "Request {}: '{}' is not allowed with 'template_uuid'",
-                            i,
-                            name
-                        ));
-                    }
-                }
-            } else {
-                if subject.is_empty() {
-                    return Err(anyhow!("Request {}: subject is empty", i));
-                }
-                if text.is_empty() && html.is_empty() {
-                    return Err(anyhow!("Request {}: text or HTML is empty", i));
-                }
-            }
+            check_content(template, subject, text, html, category)
+                .map_err(|e| anyhow!("Request {}: {}", i, e))?;
 
             check_attachments(&r.attachments, &format!("Request {}", i))?;
         }

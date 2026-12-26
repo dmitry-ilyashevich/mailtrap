@@ -99,6 +99,30 @@
 //! }
 //! ```
 //!
+//! ### Sending with a Template
+//!
+//! The template provides the subject, text, HTML and category, so an email that
+//! uses `template_uuid` must not set them.
+//!
+//! ```rust,no_run
+//! use mailtrap::Email;
+//!
+//! #[tokio::main]
+//! async fn main() {
+//!     let email = Email::new()
+//!         .from("sender@example.com")
+//!         .to("recipient@example.com")
+//!         .template_uuid("YOUR_TEMPLATE_UUID")
+//!         .template_variable("user_name", "Alice")
+//!         .custom_variable("user_id", "42");
+//!
+//!     match email.send(None, Some("YOUR_API_TOKEN"), None).await {
+//!         Ok(_) => println!("Email sent!"),
+//!         Err(e) => eprintln!("Error: {}", e),
+//!     }
+//! }
+//! ```
+//!
 //! ### Batch Sending and Templates
 //!
 //! Fields set on the batch apply to every request, and a request's own fields

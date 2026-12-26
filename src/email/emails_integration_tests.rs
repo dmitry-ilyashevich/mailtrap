@@ -287,6 +287,9 @@ fn email_new_with_empty_email() {
     assert_eq!(email.html, String::new());
     assert_eq!(email.text, String::new());
     assert_eq!(email.category, String::new());
+    assert_eq!(email.custom_variables.len(), 0);
+    assert_eq!(email.template_uuid, String::new());
+    assert_eq!(email.template_variables.len(), 0);
 }
 
 #[test]
@@ -423,6 +426,121 @@ fn email_set_text() {
 fn email_set_category() {
     let email = Email::new().category("test category");
     assert_eq!(email.category, "test category");
+}
+
+#[test]
+fn email_set_custom_variables() {
+    let email = Email::new().custom_variables(vec![("a", "1"), ("b", "2")]);
+
+    assert_eq!(email.custom_variables.len(), 2);
+    assert_eq!(email.custom_variables.get("b").unwrap(), "2");
+}
+
+#[test]
+fn email_set_custom_variable() {
+    let email = Email::new().custom_variable("user_id", "42");
+
+    assert_eq!(email.custom_variables.get("user_id").unwrap(), "42");
+}
+
+#[test]
+fn email_set_template_uuid() {
+    let email = Email::new().template_uuid("test template uuid");
+
+    assert_eq!(email.template_uuid, "test template uuid");
+}
+
+#[test]
+fn email_set_template_variables() {
+    let email = Email::new().template_variables(vec![("a", "1"), ("b", "2")]);
+
+    assert_eq!(email.template_variables.len(), 2);
+    assert_eq!(email.template_variables.get("a").unwrap(), "1");
+}
+
+#[test]
+fn email_set_template_variable() {
+    let email = Email::new().template_variable("name", "Alice");
+
+    assert_eq!(email.template_variables.get("name").unwrap(), "Alice");
+}
+
+fn setup_template_email() -> Email {
+    Email::new()
+        .from("from@example.com")
+        .to("to@example.com")
+        .template_uuid("test template uuid")
+        .template_variable("name", "Alice")
+}
+
+#[test]
+fn email_serializes_template_fields() {
+    let json = serde_json::to_value(&setup_template_email()).unwrap();
+
+    assert_eq!(
+        json,
+        json!({
+            "from": { "email": "from@example.com" },
+            "to": [{ "email": "to@example.com" }],
+            "template_uuid": "test template uuid",
+            "template_variables": { "name": "Alice" }
+        })
+    );
+}
+
+#[test]
+fn email_serializes_custom_variables() {
+    let email = setup_template_email().custom_variable("user_id", "42");
+    let json = serde_json::to_value(&email).unwrap();
+
+    assert_eq!(json["custom_variables"], json!({ "user_id": "42" }));
+}
+
+#[tokio::test]
+async fn email_send_fails_with_template_and_subject() {
+    let email = setup_template_email().subject("own subject");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "'subject' is not allowed with 'template_uuid'"
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_with_template_and_category() {
+    let email = setup_template_email().category("test category");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "'category' is not allowed with 'template_uuid'"
+    );
+}
+
+#[tokio::test]
+async fn email_send_succeeds_with_template() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .and(body_json(json!({
+            "from": { "email": "from@example.com" },
+            "to": [{ "email": "to@example.com" }],
+            "template_uuid": "test template uuid",
+            "template_variables": { "name": "Alice" },
+            "custom_variables": { "user_id": "42" }
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "message_ids": ["id-1"]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let email = setup_template_email().custom_variable("user_id", "42");
+    let result = email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert_eq!(result.unwrap(), true);
 }
 
 #[tokio::test]
@@ -1253,7 +1371,7 @@ async fn batch_email_send_fails_without_any_subject() {
         .request(BatchEmailRequest::new().to("to@example.com"));
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Request 0: subject is empty"
+        "Request 0: Subject is empty"
     );
 }
 
@@ -1270,7 +1388,7 @@ async fn batch_email_send_fails_without_any_text_or_html() {
         .request(BatchEmailRequest::new().to("two@example.com"));
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Request 1: text or HTML is empty"
+        "Request 1: Text or HTML is empty"
     );
 }
 

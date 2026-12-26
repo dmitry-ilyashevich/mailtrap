@@ -109,6 +109,29 @@ async fn main() {
 }
 ```
 
+## Sending with a Template
+
+A single email can use a Mailtrap template instead of its own content. The template provides the subject, text, HTML and category, so don't set them: the API rejects an email that has both. Fill in the template with template variables. Custom variables work with or without a template and are stored with the message.
+
+```rust,no_run
+use mailtrap::Email;
+
+#[tokio::main]
+async fn main() {
+    let email = Email::new()
+        .from("sender@example.com")
+        .to("recipient@example.com")
+        .template_uuid("YOUR_TEMPLATE_UUID")
+        .template_variable("user_name", "Alice")
+        .custom_variable("user_id", "42");
+
+    match email.send(None, Some("YOUR_API_TOKEN"), None).await {
+        Ok(_) => println!("Email sent!"),
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
 ## Batch Sending and Templates
 
 You can send emails to multiple recipients in a batch, and use templates with variable substitution.
@@ -256,7 +279,7 @@ async fn main() {
 - **Attachments**: Attach files of any MIME type (PDFs, images, …), including inline images referenced by content ID.
 - **Custom Headers**: Add any custom headers to your emails.
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
-- **Templates**: Support for Mailtrap templates with variables.
+- **Templates**: Send single or batch emails from Mailtrap templates, with template and custom variables.
 - **Categories**: Tag your emails with categories for analytics.
 - **Account Management**: List all accounts available to the authenticated user.
 - **Access Control**: Manage and inspect account access permissions.
