@@ -143,12 +143,14 @@ async fn main() {
         None
     ).await;
 
+    // The API accepts a batch even when some of its messages fail, so check
+    // each message's result. Don't retry the whole batch on a partial failure:
+    // the other messages were already sent.
     match res {
-        Ok(success) => {
-            if success {
-                println!("Batch email sent successfully!");
-            } else {
-                println!("Failed to send batch email.");
+        Ok(response) if response.all_sent() => println!("All emails sent!"),
+        Ok(response) => {
+            for (i, failed) in response.failures() {
+                eprintln!("Request {} failed: {}", i, failed.errors.join(", "));
             }
         }
         Err(e) => eprintln!("Error: {}", e),

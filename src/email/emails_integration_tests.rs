@@ -1,6 +1,7 @@
 #[cfg(test)]
 use crate::email::emails::{
-    Address, Attachment, BatchEmail, BatchEmailRequest, ContentType, Disposition, Email, Header,
+    Address, Attachment, BatchEmail, BatchEmailInnerResponse, BatchEmailRequest,
+    BatchEmailResponse, ContentType, Disposition, Email, Header,
 };
 use serde_json::json;
 use wiremock::{
@@ -1227,7 +1228,7 @@ async fn batch_email_send_succeeds_with_only_cc() {
     let result = batch_email
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
-    assert_eq!(result.unwrap(), true);
+    assert!(result.unwrap().all_sent());
 }
 
 #[tokio::test]
@@ -1381,7 +1382,7 @@ async fn batch_email_send_uses_base_for_shared_fields() {
     let result = batch_email
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
-    assert_eq!(result.unwrap(), true);
+    assert!(result.unwrap().all_sent());
 }
 
 #[tokio::test]
@@ -1412,7 +1413,7 @@ async fn batch_email_send_succeeds_with_template_in_base() {
     let result = batch_email
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
-    assert_eq!(result.unwrap(), true);
+    assert!(result.unwrap().all_sent());
 }
 
 #[tokio::test]
@@ -1440,7 +1441,78 @@ async fn batch_email_send_uses_request_from_without_base() {
     let result = batch_email
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
-    assert_eq!(result.unwrap(), true);
+    assert!(result.unwrap().all_sent());
+}
+
+#[tokio::test]
+async fn batch_email_send_reports_partial_failure() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "responses": [
+                { "success": true, "message_ids": ["id-1"] },
+                { "success": false, "errors": ["'to' address is invalid"] }
+            ]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .subject("test subject")
+        .text("test text")
+        .request(BatchEmailRequest::new().to("one@example.com"))
+        .request(BatchEmailRequest::new().to("not-an-email"));
+    let response = batch_email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await
+        .unwrap();
+    let failures: Vec<_> = response.failures().collect();
+
+    assert!(!response.all_sent());
+    assert_eq!(response.responses[0].message_ids, vec!["id-1"]);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].0, 1);
+    assert_eq!(failures[0].1.errors, vec!["'to' address is invalid"]);
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_when_success_is_false() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": false,
+            "errors": ["test error"]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = setup_batch_email()
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Failed to send batch email: test error"
+    );
+}
+
+#[test]
+fn batch_response_all_sent() {
+    let mut response = BatchEmailResponse::new();
+
+    assert!(!response.all_sent());
+
+    response.success = true;
+    assert!(response.all_sent());
+
+    response.responses.push(BatchEmailInnerResponse::new());
+    assert!(!response.all_sent());
+    assert_eq!(response.failures().count(), 1);
 }
 
 fn setup_batch_email() -> BatchEmail {
@@ -1479,8 +1551,7 @@ async fn batch_email_send_succeeds_with_200() {
     let result = batch_email
         .send(Some(url.as_str()), Some("1234"), None)
         .await;
-    assert!(result.is_ok());
-    assert_eq!(result.unwrap(), true);
+    assert!(result.unwrap().all_sent());
 }
 
 #[tokio::test]

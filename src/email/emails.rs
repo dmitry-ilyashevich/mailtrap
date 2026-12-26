@@ -1108,13 +1108,19 @@ impl BatchEmail {
     ///
     /// # Returns
     ///
-    /// Returns `Ok(true)` if the batch was sent successfully, or an `Error` if validation failed or the API returned an error.
+    /// Returns the API's [`BatchEmailResponse`] when the batch was accepted, or an `Error` if
+    /// validation failed or the API rejected the whole batch.
+    ///
+    /// An accepted batch can still contain failed messages: the API answers HTTP 200 and
+    /// reports each message's result in `responses`, in the order of `requests`. Check
+    /// [`BatchEmailResponse::all_sent`] or [`BatchEmailResponse::failures`]. Don't retry the
+    /// whole batch on a partial failure: the other messages were already sent.
     pub async fn send(
         &self,
         url: Option<&str>,
         api_key: Option<&str>,
         bearer_token: Option<&str>,
-    ) -> Result<bool, Error> {
+    ) -> Result<BatchEmailResponse, Error> {
         let url = match url {
             Some(url) => {
                 if url.is_empty() {
@@ -1180,14 +1186,14 @@ impl BatchEmail {
             Err(e) => return Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
         };
 
-        if !status.is_success() {
+        if !status.is_success() || !body.success {
             return Err(anyhow!(
                 "Failed to send batch email: {}",
                 body.errors.join(": ")
             ));
         }
 
-        Ok(body.success)
+        Ok(body)
     }
 }
 
@@ -1236,5 +1242,19 @@ impl BatchEmailResponse {
             responses: Vec::new(),
             errors: Vec::new(),
         }
+    }
+
+    /// Returns `true` when every message in the batch was sent.
+    pub fn all_sent(&self) -> bool {
+        self.success && self.responses.iter().all(|r| r.success)
+    }
+
+    /// Returns the messages that failed, each with its index in the batch's `requests`
+    /// (`responses` follow the order of `requests`).
+    pub fn failures(&self) -> impl Iterator<Item = (usize, &BatchEmailInnerResponse)> {
+        self.responses
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.success)
     }
 }

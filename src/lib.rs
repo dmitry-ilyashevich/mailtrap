@@ -129,8 +129,14 @@
 //!
 //!     let res = batch_email.send(None, Some("YOUR_API_TOKEN"), None).await;
 //!     
+//!     // A batch can be accepted with some messages failed: check each result.
 //!     match res {
-//!         Ok(_) => println!("Batch email sent!"),
+//!         Ok(response) if response.all_sent() => println!("All emails sent!"),
+//!         Ok(response) => {
+//!             for (i, failed) in response.failures() {
+//!                 eprintln!("Request {} failed: {}", i, failed.errors.join(", "));
+//!             }
+//!         }
 //!         Err(e) => eprintln!("Error: {}", e),
 //!     }
 //! }
