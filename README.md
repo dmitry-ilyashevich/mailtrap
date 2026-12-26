@@ -55,7 +55,7 @@ async fn main() {
 You can also send emails with HTML content, attachments, and custom headers.
 
 ```rust,no_run
-use mailtrap::{Email, Attachment, Header, ContentType, Disposition};
+use mailtrap::{Email, Attachment, ContentType, Disposition};
 
 #[tokio::main]
 async fn main() {
@@ -65,6 +65,20 @@ async fn main() {
         .filename("test.txt")
         .content_type(ContentType::Plain)
         .disposition(Disposition::Attachment);
+
+    // Any MIME type works, e.g. a PDF read from disk
+    let pdf = Attachment::new()
+        .content(std::fs::read("invoice.pdf").unwrap())
+        .filename("invoice.pdf")
+        .content_type(ContentType::new("application/pdf").unwrap());
+
+    // Inline image, referenced from the HTML as <img src="cid:logo">
+    let logo = Attachment::new()
+        .content(std::fs::read("logo.png").unwrap())
+        .filename("logo.png")
+        .content_type(ContentType::new("image/png").unwrap())
+        .disposition(Disposition::Inline)
+        .content_id("logo");
 
     let email = Email::new()
         .from("\"Sender Name\" <sender@example.com>")
@@ -78,8 +92,8 @@ async fn main() {
         .reply_to("reply@example.com")
         .subject("Advanced Email Test")
         .text("Plain text content")
-        .html("<h1>HTML Content</h1><p>This is an email with HTML.</p>")
-        .attachments(vec![attachment])
+        .html("<h1>HTML Content</h1><p>This is an email with HTML.</p><img src=\"cid:logo\">")
+        .attachments(vec![attachment, pdf, logo])
         .header("X-Custom-Header", "Custom Value")
         .category("integration-test");
 
@@ -234,7 +248,7 @@ async fn main() {
 
 - **Simple Builder API**: Create emails with a fluent interface.
 - **Multiple Content Types**: Support for both plain text and HTML content.
-- **Attachments**: Easy support for file attachments with customizable content type and disposition.
+- **Attachments**: Attach files of any MIME type (PDFs, images, …), including inline images referenced by content ID.
 - **Custom Headers**: Add any custom headers to your emails.
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
 - **Templates**: Support for Mailtrap templates with variables.

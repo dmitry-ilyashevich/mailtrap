@@ -119,9 +119,9 @@ fn disposition_from_str() {
 fn attachment_new() {
     let attachment = Attachment::new();
     assert_eq!(attachment.content, Vec::<u8>::new());
-    assert_eq!(attachment.content_type.to_string(), "text/plain");
+    assert_eq!(attachment.content_type, None);
     assert_eq!(attachment.filename, String::new());
-    assert_eq!(attachment.disposition.to_string(), "attachment");
+    assert_eq!(attachment.disposition, None);
     assert_eq!(attachment.content_id, None);
 }
 
@@ -134,7 +134,7 @@ fn attachment_set_content() {
 #[test]
 fn attachment_set_content_type() {
     let attachment = Attachment::new().content_type(ContentType::Html);
-    assert_eq!(attachment.content_type.to_string(), "text/html");
+    assert_eq!(attachment.content_type, Some(ContentType::Html));
 }
 
 #[test]
@@ -146,13 +146,63 @@ fn attachment_set_filename() {
 #[test]
 fn attachment_set_disposition() {
     let attachment = Attachment::new().disposition(Disposition::Inline);
-    assert_eq!(attachment.disposition.to_string(), "inline");
+    assert_eq!(attachment.disposition, Some(Disposition::Inline));
 }
 
 #[test]
 fn attachment_set_content_id() {
-    let attachment = Attachment::new().content_id(Some(vec![1, 2, 3]));
-    assert_eq!(attachment.content_id, Some(vec![1, 2, 3]));
+    let attachment = Attachment::new().content_id("logo");
+    assert_eq!(attachment.content_id, Some("logo".to_string()));
+}
+
+#[test]
+fn attachment_serializes_to_api_shape() {
+    let attachment = Attachment::new()
+        .content(b"Hello".to_vec())
+        .filename("hello.txt")
+        .content_type(ContentType::Plain)
+        .disposition(Disposition::Attachment);
+    assert_eq!(
+        serde_json::to_value(&attachment).unwrap(),
+        json!({
+            "content": "SGVsbG8=",
+            "type": "text/plain",
+            "filename": "hello.txt",
+            "disposition": "attachment"
+        })
+    );
+}
+
+#[test]
+fn attachment_serializes_inline_with_content_id() {
+    let attachment = Attachment::new()
+        .content(b"img".to_vec())
+        .filename("logo.png")
+        .content_type(ContentType::new("image/png").unwrap())
+        .disposition(Disposition::Inline)
+        .content_id("logo");
+    let json = serde_json::to_value(&attachment).unwrap();
+    assert_eq!(json["type"], "image/png");
+    assert_eq!(json["disposition"], "inline");
+    assert_eq!(json["content_id"], "logo");
+}
+
+#[test]
+fn attachment_omits_unset_optional_fields() {
+    let attachment = Attachment::new().content(b"x".to_vec()).filename("x.bin");
+    assert_eq!(
+        serde_json::to_value(&attachment).unwrap(),
+        json!({ "content": "eA==", "filename": "x.bin" })
+    );
+}
+
+#[test]
+fn content_type_accepts_any_mime_type() {
+    assert_eq!(
+        ContentType::new("application/pdf").unwrap().to_string(),
+        "application/pdf"
+    );
+    assert!(ContentType::new("application/").is_err());
 }
 
 #[test]
@@ -297,9 +347,9 @@ fn email_set_attachments() {
     let email = Email::new().attachments(vec![Attachment::new()]);
     assert_eq!(email.attachments.len(), 1);
     assert_eq!(email.attachments[0].content, Vec::<u8>::new());
-    assert_eq!(email.attachments[0].content_type.to_string(), "text/plain");
+    assert_eq!(email.attachments[0].content_type, None);
     assert_eq!(email.attachments[0].filename, String::new());
-    assert_eq!(email.attachments[0].disposition.to_string(), "attachment");
+    assert_eq!(email.attachments[0].disposition, None);
     assert_eq!(email.attachments[0].content_id, None);
 }
 

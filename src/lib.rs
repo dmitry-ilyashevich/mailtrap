@@ -62,6 +62,20 @@
 //!         .content_type(ContentType::Plain)
 //!         .disposition(Disposition::Attachment);
 //!
+//!     // Any MIME type works, e.g. a PDF read from disk
+//!     let pdf = Attachment::new()
+//!         .content(std::fs::read("invoice.pdf").unwrap())
+//!         .filename("invoice.pdf")
+//!         .content_type(ContentType::new("application/pdf").unwrap());
+//!
+//!     // Inline image, referenced from the HTML as <img src="cid:logo">
+//!     let logo = Attachment::new()
+//!         .content(std::fs::read("logo.png").unwrap())
+//!         .filename("logo.png")
+//!         .content_type(ContentType::new("image/png").unwrap())
+//!         .disposition(Disposition::Inline)
+//!         .content_id("logo");
+//!
 //!     let email = Email::new()
 //!         .from("sender@example.com")
 //!         // `to()` adds a recipient; call it again to add more,
@@ -71,8 +85,8 @@
 //!         .tos(vec!["third@example.com", "fourth@example.com"])
 //!         .subject("Advanced Email Test")
 //!         .text("Plain text content")
-//!         .html("<h1>HTML Content</h1>")
-//!         .attachments(vec![attachment])
+//!         .html("<h1>HTML Content</h1><img src=\"cid:logo\">")
+//!         .attachments(vec![attachment, pdf, logo])
 //!         .header("X-Custom-Header", "Custom Value");
 //!
 //!     let res = email.send(None, Some("YOUR_API_TOKEN"), None).await;

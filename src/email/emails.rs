@@ -82,13 +82,29 @@ impl Display for Address {
     }
 }
 
+mod base64_content {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let s = String::deserialize(d)?;
+        STANDARD.decode(s).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Represents the content type of an email or attachment.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ContentType {
     /// Plain text content.
     Plain,
     /// HTML content.
     Html,
+    /// Any other MIME type, e.g. "image/png" or "application/pdf".
+    Other(String),
 }
 
 impl ContentType {
@@ -99,6 +115,12 @@ impl ContentType {
         match content_type {
             "text/plain" => Ok(Self::Plain),
             "text/html" => Ok(Self::Html),
+            t if t
+                .split_once("/")
+                .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()) =>
+            {
+                Ok(Self::Other(t.to_string()))
+            }
             _ => Err(anyhow!("Invalid content type: {}", content_type)),
         }
     }
@@ -108,6 +130,7 @@ impl ContentType {
         match self {
             Self::Plain => "text/plain".to_string(),
             Self::Html => "text/html".to_string(),
+            Self::Other(t) => t.clone(),
         }
     }
 
@@ -128,8 +151,22 @@ impl Display for ContentType {
     }
 }
 
+impl Serialize for ContentType {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for ContentType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Self::new(&s).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Represents the disposition of an attachment.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
 pub enum Disposition {
     /// Attachment disposition.
     Attachment,
@@ -178,15 +215,19 @@ impl Display for Disposition {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Attachment {
     /// The content of the attachment
+    #[serde(with = "base64_content")]
     pub content: Vec<u8>,
     /// The content type of the attachment
-    pub content_type: ContentType,
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub content_type: Option<ContentType>,
     /// The filename of the attachment
     pub filename: String,
     /// The disposition of the attachment
-    pub disposition: Disposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<Disposition>,
     /// The content id of the attachment. Used for inline attachments.
-    pub content_id: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_id: Option<String>,
 }
 
 impl Attachment {
@@ -198,9 +239,9 @@ impl Attachment {
     pub fn new() -> Self {
         Self {
             content: Vec::new(),
-            content_type: ContentType::new("text/plain").unwrap(),
+            content_type: None,
             filename: String::new(),
-            disposition: Disposition::new("attachment").unwrap(),
+            disposition: None,
             content_id: None,
         }
     }
@@ -213,7 +254,7 @@ impl Attachment {
 
     /// Sets the content type of the attachment.
     pub fn content_type(mut self, content_type: ContentType) -> Self {
-        self.content_type = content_type;
+        self.content_type = Some(content_type);
         self
     }
 
@@ -225,13 +266,13 @@ impl Attachment {
 
     /// Sets the disposition of the attachment.
     pub fn disposition(mut self, disposition: Disposition) -> Self {
-        self.disposition = disposition;
+        self.disposition = Some(disposition);
         self
     }
 
     /// Sets the content ID of the attachment (for inline attachments).
-    pub fn content_id(mut self, content_id: Option<Vec<u8>>) -> Self {
-        self.content_id = content_id;
+    pub fn content_id(mut self, content_id: &str) -> Self {
+        self.content_id = Some(content_id.to_string());
         self
     }
 }
@@ -499,6 +540,14 @@ impl Email {
 
         if self.text.is_empty() && self.html.is_empty() {
             return Err(anyhow!("Text or HTML is empty"));
+        }
+
+        if self.attachments.iter().any(|a| a.filename.is_empty()) {
+            return Err(anyhow!("Attachment filename is empty"));
+        }
+
+        if self.attachments.iter().any(|a| a.content.is_empty()) {
+            return Err(anyhow!("Attachment content is empty"));
         }
 
         let client = Client::new();
