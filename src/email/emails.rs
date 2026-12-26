@@ -338,6 +338,7 @@ impl Display for Header {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Email {
     pub from: Address,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<Address>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<Address>,
@@ -526,9 +527,7 @@ impl Email {
             return Err(anyhow!("Bearer token is empty"));
         }
 
-        if self.to.is_empty() || self.to.iter().any(|a| a.email.is_empty()) {
-            return Err(anyhow!("To email is empty"));
-        }
+        check_recipients(&self.to, &self.cc, &self.bcc).map_err(|e| anyhow!("{}", e))?;
 
         if self.from.email.is_empty() {
             return Err(anyhow!("From email is empty"));
@@ -606,6 +605,7 @@ pub struct EmailResponse {
 pub struct BatchEmailRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Address>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<Address>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<Address>,
@@ -831,6 +831,24 @@ fn check_attachments(attachments: &[Attachment], ctx: &str) -> Result<(), Error>
     Ok(())
 }
 
+/// Checks recipients the way the API does: at least one of to, cc or bcc,
+/// and no address without an email.
+fn check_recipients(to: &[Address], cc: &[Address], bcc: &[Address]) -> Result<(), &'static str> {
+    if to.is_empty() && cc.is_empty() && bcc.is_empty() {
+        return Err("'to', 'cc' or 'bcc' address is required");
+    }
+    if to.iter().any(|a| a.email.is_empty()) {
+        return Err("To email is empty");
+    }
+    if cc.iter().any(|a| a.email.is_empty()) {
+        return Err("CC email is empty");
+    }
+    if bcc.iter().any(|a| a.email.is_empty()) {
+        return Err("BCC email is empty");
+    }
+    Ok(())
+}
+
 /// Fields shared by every request in a batch. A request's own fields override these.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BatchBase {
@@ -958,7 +976,8 @@ impl BatchEmail {
     /// Sets custom variables for the batch.
     pub fn custom_variables(mut self, custom_variables: Vec<(&str, &str)>) -> Self {
         for (key, value) in custom_variables {
-            self.base.custom_variables
+            self.base
+                .custom_variables
                 .insert(key.to_string(), value.to_string().to_string());
         }
         self
@@ -966,7 +985,8 @@ impl BatchEmail {
 
     /// Adds a single custom variable to the batch.
     pub fn custom_variable(mut self, key: &str, value: &str) -> Self {
-        self.base.custom_variables
+        self.base
+            .custom_variables
             .insert(key.to_string(), value.to_string());
         self
     }
@@ -983,7 +1003,8 @@ impl BatchEmail {
     /// Sets template variables for the batch.
     pub fn template_variables(mut self, template_variables: Vec<(&str, &str)>) -> Self {
         for (key, value) in template_variables {
-            self.base.template_variables
+            self.base
+                .template_variables
                 .insert(key.to_string(), value.to_string().to_string());
         }
         self
@@ -991,7 +1012,8 @@ impl BatchEmail {
 
     /// Adds a single template variable to the batch.
     pub fn template_variable(mut self, key: &str, value: &str) -> Self {
-        self.base.template_variables
+        self.base
+            .template_variables
             .insert(key.to_string(), value.to_string());
         self
     }
@@ -1032,9 +1054,8 @@ impl BatchEmail {
             if from.is_none_or(|a| a.email.is_empty()) {
                 return Err(anyhow!("Request {}: from email is empty", i));
             }
-            if r.to.is_empty() || r.to.iter().any(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request {}: to email is empty", i));
-            }
+            check_recipients(&r.to, &r.cc, &r.bcc).map_err(|e| anyhow!("Request {}: {}", i, e))?;
+
             if r.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
                 return Err(anyhow!("Request {}: reply-to email is empty", i));
             }

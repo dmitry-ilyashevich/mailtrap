@@ -433,12 +433,89 @@ async fn email_send_fails_with_empty_url() {
 }
 
 #[tokio::test]
-async fn email_send_fails_with_empty_to_email() {
+async fn email_send_fails_without_recipients() {
     let url = "https://example.com";
     let email = Email::new();
     let result = email.send(Some(url), Some("1234"), None).await;
     assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "To email is empty");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "'to', 'cc' or 'bcc' address is required"
+    );
+}
+
+async fn email_validation_error(email: Email) -> String {
+    email
+        .send(Some("https://example.com"), Some("1234"), None)
+        .await
+        .unwrap_err()
+        .to_string()
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_to_email() {
+    let mut email = Email::new().from("test@example.com").subject("s").text("t");
+    email.to.push(Address::new());
+    assert_eq!(email_validation_error(email).await, "To email is empty");
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_cc_email() {
+    let mut email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t");
+    email.cc.push(Address::new());
+    assert_eq!(email_validation_error(email).await, "CC email is empty");
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_bcc_email() {
+    let mut email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t");
+    email.bcc.push(Address::new());
+    assert_eq!(email_validation_error(email).await, "BCC email is empty");
+}
+
+#[test]
+fn email_serializes_without_to_when_empty() {
+    let email = Email::new().from("from@example.com").bcc("bcc@example.com");
+    let json = serde_json::to_value(&email).unwrap();
+    assert!(json.get("to").is_none());
+    assert_eq!(json["bcc"], json!([{ "email": "bcc@example.com" }]));
+}
+
+#[tokio::test]
+async fn email_send_succeeds_with_only_bcc() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .and(body_json(json!({
+            "from": { "email": "from@example.com" },
+            "bcc": [{ "email": "bcc@example.com" }],
+            "subject": "test subject",
+            "text": "test text"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "message_ids": ["id-1"]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let email = Email::new()
+        .from("from@example.com")
+        .bcc("bcc@example.com")
+        .subject("test subject")
+        .text("test text");
+    let result = email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+    assert_eq!(result.unwrap(), true);
 }
 
 #[tokio::test]
@@ -680,7 +757,10 @@ fn batch_email_new() {
 #[test]
 fn batch_email_set_from() {
     let batch_email = BatchEmail::new().from("test@example.com");
-    assert_eq!(batch_email.base.from.unwrap().to_string(), "test@example.com");
+    assert_eq!(
+        batch_email.base.from.unwrap().to_string(),
+        "test@example.com"
+    );
 }
 
 #[test]
@@ -744,8 +824,7 @@ fn batch_email_omits_empty_headers() {
 
 #[test]
 fn batch_email_omits_empty_base() {
-    let batch_email =
-        BatchEmail::new().request(BatchEmailRequest::new().to("to@example.com"));
+    let batch_email = BatchEmail::new().request(BatchEmailRequest::new().to("to@example.com"));
     let json = serde_json::to_value(&batch_email).unwrap();
     assert_eq!(
         json,
@@ -1056,7 +1135,10 @@ async fn batch_email_send_fails_with_empty_requests() {
         .from("test@example.com")
         .subject("test subject")
         .text("test text");
-    assert_eq!(batch_validation_error(batch_email).await, "Requests are empty");
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Requests are empty"
+    );
 }
 
 #[tokio::test]
@@ -1088,7 +1170,7 @@ async fn batch_email_send_fails_without_any_from() {
 }
 
 #[tokio::test]
-async fn batch_email_send_fails_with_empty_request_to_email() {
+async fn batch_email_send_fails_without_request_recipients() {
     let batch_email = BatchEmail::new()
         .from("test@example.com")
         .subject("test subject")
@@ -1096,8 +1178,56 @@ async fn batch_email_send_fails_with_empty_request_to_email() {
         .request(BatchEmailRequest::new());
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Request 0: to email is empty"
+        "Request 0: 'to', 'cc' or 'bcc' address is required"
     );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_request_bcc_email() {
+    let mut request = BatchEmailRequest::new().to("to@example.com");
+    request.bcc.push(Address::new());
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("test subject")
+        .text("test text")
+        .request(request);
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: BCC email is empty"
+    );
+}
+
+#[test]
+fn batch_request_serializes_without_to_when_empty() {
+    let request = BatchEmailRequest::new().cc("cc@example.com");
+    let json = serde_json::to_value(&request).unwrap();
+    assert_eq!(json, json!({ "cc": [{ "email": "cc@example.com" }] }));
+}
+
+#[tokio::test]
+async fn batch_email_send_succeeds_with_only_cc() {
+    let mock_server = MockServer::start().await;
+    mount_batch_success(
+        &mock_server,
+        json!({
+            "base": {
+                "from": { "email": "from@example.com" },
+                "subject": "test subject",
+                "text": "test text"
+            },
+            "requests": [{ "cc": [{ "email": "cc@example.com" }] }]
+        }),
+    )
+    .await;
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .subject("test subject")
+        .text("test text")
+        .request(BatchEmailRequest::new().cc("cc@example.com"));
+    let result = batch_email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+    assert_eq!(result.unwrap(), true);
 }
 
 #[tokio::test]
@@ -1131,7 +1261,11 @@ async fn batch_email_send_fails_without_any_text_or_html() {
     let batch_email = BatchEmail::new()
         .from("test@example.com")
         .subject("test subject")
-        .request(BatchEmailRequest::new().to("one@example.com").text("own text"))
+        .request(
+            BatchEmailRequest::new()
+                .to("one@example.com")
+                .text("own text"),
+        )
         .request(BatchEmailRequest::new().to("two@example.com"));
     assert_eq!(
         batch_validation_error(batch_email).await,

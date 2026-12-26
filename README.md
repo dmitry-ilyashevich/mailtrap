@@ -87,6 +87,8 @@ async fn main() {
         .to("recipient@example.com")
         .to("\"Second Recipient\" <second@example.com>")
         .tos(vec!["third@example.com", "fourth@example.com"])
+        // `cc()`/`ccs()` and `bcc()`/`bccs()` work the same way. An email needs at
+        // least one recipient in `to`, `cc` or `bcc`, so BCC-only sends work too.
         .cc("cc@example.com")
         .bcc("bcc@example.com")
         .reply_to("reply@example.com")

@@ -79,7 +79,8 @@
 //!     let email = Email::new()
 //!         .from("sender@example.com")
 //!         // `to()` adds a recipient; call it again to add more,
-//!         // or use `tos()` to add several at once.
+//!         // or use `tos()` to add several at once. `cc()` and `bcc()` work the
+//!         // same way; at least one of `to`, `cc` or `bcc` is required.
 //!         .to("recipient@example.com")
 //!         .to("\"Second Recipient\" <second@example.com>")
 //!         .tos(vec!["third@example.com", "fourth@example.com"])
