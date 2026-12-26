@@ -111,6 +111,8 @@ async fn main() {
 
 You can send emails to multiple recipients in a batch, and use templates with variable substitution.
 
+Fields set on the batch apply to every request, and a request's own fields override them. A template provides the subject, text, HTML and category, so a message that uses `template_uuid` can't set any of them, on the batch or on a request: the API rejects it with `'subject' is not allowed with 'template_uuid'`. To vary them per recipient, use template variables.
+
 ```rust,no_run
 use mailtrap::{BatchEmail, BatchEmailRequest};
 
@@ -119,15 +121,14 @@ async fn main() {
     // Create a request for a specific recipient
     let request1 = BatchEmailRequest::new()
         .to("recipient1@example.com")
-        .template_uuid("YOUR_TEMPLATE_UUID")
         .template_variable("user_name", "Alice");
 
     let request2 = BatchEmailRequest::new()
         .to("recipient2@example.com")
-        .template_uuid("YOUR_TEMPLATE_UUID")
         .template_variable("user_name", "Bob");
 
-    // Create the batch email
+    // Create the batch email. Fields set here go in `base` and apply to every
+    // request; a request's own fields override them.
     let batch_email = BatchEmail::new()
         .from("sender@example.com")
         .template_uuid("YOUR_TEMPLATE_UUID")

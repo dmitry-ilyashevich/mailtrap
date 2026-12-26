@@ -604,7 +604,8 @@ pub struct EmailResponse {
 /// Represents a request for a single email within a batch.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct BatchEmailRequest {
-    pub from: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Address>,
     pub to: Vec<Address>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<Address>,
@@ -636,7 +637,7 @@ impl BatchEmailRequest {
     /// Creates a new empty `BatchEmailRequest`.
     pub fn new() -> Self {
         Self {
-            from: Address::new(),
+            from: None,
             to: Vec::new(),
             cc: Vec::new(),
             bcc: Vec::new(),
@@ -653,9 +654,9 @@ impl BatchEmailRequest {
         }
     }
 
-    /// Sets the sender address for this request.
+    /// Sets the sender address for this request, overriding the batch's.
     pub fn from(mut self, from: &str) -> Self {
-        self.from = Address::from_str(from).unwrap();
+        self.from = Some(Address::from_str(from).unwrap());
         self
     }
 
@@ -708,18 +709,27 @@ impl BatchEmailRequest {
     }
 
     /// Sets the subject of the email.
+    ///
+    /// Not allowed when this request or the batch uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects the message.
     pub fn subject(mut self, subject: &str) -> Self {
         self.subject = subject.to_string();
         self
     }
 
     /// Sets the HTML content of the email.
+    ///
+    /// Not allowed when this request or the batch uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects the message.
     pub fn html(mut self, html: &str) -> Self {
         self.html = html.to_string();
         self
     }
 
     /// Sets the plain text content of the email.
+    ///
+    /// Not allowed when this request or the batch uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects the message.
     pub fn text(mut self, text: &str) -> Self {
         self.text = text.to_string();
         self
@@ -752,6 +762,9 @@ impl BatchEmailRequest {
     }
 
     /// Sets the category of the email.
+    ///
+    /// Not allowed when this request or the batch uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects the message.
     pub fn category(mut self, category: &str) -> Self {
         self.category = category.to_string();
         self
@@ -774,6 +787,9 @@ impl BatchEmailRequest {
     }
 
     /// Sets the template UUID to use.
+    ///
+    /// The template provides the subject, text, HTML and category, so the API
+    /// rejects a message that also sets any of them, on the request or the batch.
     pub fn template_uuid(mut self, template_uuid: &str) -> Self {
         self.template_uuid = template_uuid.to_string();
         self
@@ -796,11 +812,31 @@ impl BatchEmailRequest {
     }
 }
 
-/// Represents a batch of emails to be sent.
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-pub struct BatchEmail {
-    pub from: Address,
-    #[serde(skip_serializing_if = "Option::is_none")]
+/// The most requests the API accepts in one batch.
+const MAX_BATCH_REQUESTS: usize = 500;
+
+/// Returns the request's own value, or the base's when the request leaves it empty.
+fn own_or_base<'a>(own: &'a str, base: &'a str) -> &'a str {
+    if own.is_empty() { base } else { own }
+}
+
+/// Rejects attachments without a filename or content.
+fn check_attachments(attachments: &[Attachment], ctx: &str) -> Result<(), Error> {
+    if attachments.iter().any(|a| a.filename.is_empty()) {
+        return Err(anyhow!("{}: attachment filename is empty", ctx));
+    }
+    if attachments.iter().any(|a| a.content.is_empty()) {
+        return Err(anyhow!("{}: attachment content is empty", ctx));
+    }
+    Ok(())
+}
+
+/// Fields shared by every request in a batch. A request's own fields override these.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct BatchBase {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Address>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Address>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub subject: String,
@@ -820,6 +856,19 @@ pub struct BatchEmail {
     pub template_uuid: String,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub template_variables: HashMap<String, String>,
+}
+
+impl BatchBase {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Represents a batch of emails to be sent.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct BatchEmail {
+    #[serde(default, skip_serializing_if = "BatchBase::is_empty")]
+    pub base: BatchBase,
     pub requests: Vec<BatchEmailRequest>,
 }
 
@@ -827,87 +876,89 @@ impl BatchEmail {
     /// Creates a new empty `BatchEmail`.
     pub fn new() -> Self {
         Self {
-            from: Address::new(),
-            reply_to: None,
-            subject: String::new(),
-            html: String::new(),
-            text: String::new(),
-            attachments: Vec::new(),
-            headers: HashMap::new(),
-            category: String::new(),
-            custom_variables: HashMap::new(),
-            template_uuid: String::new(),
-            template_variables: HashMap::new(),
+            base: BatchBase::default(),
             requests: Vec::new(),
         }
     }
 
     /// Sets the sender address for the batch.
     pub fn from(mut self, from: &str) -> Self {
-        self.from = Address::from_str(from).unwrap();
+        self.base.from = Some(Address::from_str(from).unwrap());
         self
     }
 
     /// Sets the Reply-To address for the batch.
     pub fn reply_to(mut self, reply_to: &str) -> Self {
-        self.reply_to = Some(Address::from_str(reply_to).unwrap());
+        self.base.reply_to = Some(Address::from_str(reply_to).unwrap());
         self
     }
 
     /// Sets the subject for the batch.
+    ///
+    /// Not allowed when the batch or a request uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects those messages.
     pub fn subject(mut self, subject: &str) -> Self {
-        self.subject = subject.to_string();
+        self.base.subject = subject.to_string();
         self
     }
 
     /// Sets the HTML content for the batch.
+    ///
+    /// Not allowed when the batch or a request uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects those messages.
     pub fn html(mut self, html: &str) -> Self {
-        self.html = html.to_string();
+        self.base.html = html.to_string();
         self
     }
 
     /// Sets the plain text content for the batch.
+    ///
+    /// Not allowed when the batch or a request uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects those messages.
     pub fn text(mut self, text: &str) -> Self {
-        self.text = text.to_string();
+        self.base.text = text.to_string();
         self
     }
 
     /// Sets the attachments for the batch.
     pub fn attachments(mut self, attachments: Vec<Attachment>) -> Self {
-        self.attachments = attachments;
+        self.base.attachments = attachments;
         self
     }
 
     /// Adds a single attachment to the batch.
     pub fn attachment(mut self, attachment: Attachment) -> Self {
-        self.attachments.push(attachment);
+        self.base.attachments.push(attachment);
         self
     }
 
     /// Sets multiple headers for the batch.
     pub fn headers(mut self, headers: Vec<Header>) -> Self {
         for header in headers {
-            self.headers.insert(header.key, header.value);
+            self.base.headers.insert(header.key, header.value);
         }
         self
     }
 
     /// Adds a single header to the batch.
     pub fn header(mut self, key: &str, value: &str) -> Self {
-        self.headers.insert(key.to_string(), value.to_string());
+        self.base.headers.insert(key.to_string(), value.to_string());
         self
     }
 
     /// Sets the category for the batch.
+    ///
+    /// Not allowed when the batch or a request uses a template (`template_uuid`):
+    /// the template provides it, and the API rejects those messages.
     pub fn category(mut self, category: &str) -> Self {
-        self.category = category.to_string();
+        self.base.category = category.to_string();
         self
     }
 
     /// Sets custom variables for the batch.
     pub fn custom_variables(mut self, custom_variables: Vec<(&str, &str)>) -> Self {
         for (key, value) in custom_variables {
-            self.custom_variables
+            self.base.custom_variables
                 .insert(key.to_string(), value.to_string().to_string());
         }
         self
@@ -915,21 +966,24 @@ impl BatchEmail {
 
     /// Adds a single custom variable to the batch.
     pub fn custom_variable(mut self, key: &str, value: &str) -> Self {
-        self.custom_variables
+        self.base.custom_variables
             .insert(key.to_string(), value.to_string());
         self
     }
 
     /// Sets the template UUID for the batch.
+    ///
+    /// The template provides the subject, text, HTML and category, so the API
+    /// rejects a message that also sets any of them, on the request or the batch.
     pub fn template_uuid(mut self, template_uuid: &str) -> Self {
-        self.template_uuid = template_uuid.to_string();
+        self.base.template_uuid = template_uuid.to_string();
         self
     }
 
     /// Sets template variables for the batch.
     pub fn template_variables(mut self, template_variables: Vec<(&str, &str)>) -> Self {
         for (key, value) in template_variables {
-            self.template_variables
+            self.base.template_variables
                 .insert(key.to_string(), value.to_string().to_string());
         }
         self
@@ -937,7 +991,7 @@ impl BatchEmail {
 
     /// Adds a single template variable to the batch.
     pub fn template_variable(mut self, key: &str, value: &str) -> Self {
-        self.template_variables
+        self.base.template_variables
             .insert(key.to_string(), value.to_string());
         self
     }
@@ -952,6 +1006,73 @@ impl BatchEmail {
     pub fn request(mut self, request: BatchEmailRequest) -> Self {
         self.requests.push(request);
         self
+    }
+
+    /// Checks the batch the way the API does: each request is merged with
+    /// `base` (request fields win) and the merged message is validated.
+    fn validate(&self) -> Result<(), Error> {
+        let base = &self.base;
+
+        if self.requests.is_empty() {
+            return Err(anyhow!("Requests are empty"));
+        }
+        if self.requests.len() > MAX_BATCH_REQUESTS {
+            return Err(anyhow!(
+                "A batch can have at most {} requests",
+                MAX_BATCH_REQUESTS
+            ));
+        }
+        if base.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
+            return Err(anyhow!("Base: reply-to email is empty"));
+        }
+        check_attachments(&base.attachments, "Base")?;
+
+        for (i, r) in self.requests.iter().enumerate() {
+            let from = r.from.as_ref().or(base.from.as_ref());
+            if from.is_none_or(|a| a.email.is_empty()) {
+                return Err(anyhow!("Request {}: from email is empty", i));
+            }
+            if r.to.is_empty() || r.to.iter().any(|a| a.email.is_empty()) {
+                return Err(anyhow!("Request {}: to email is empty", i));
+            }
+            if r.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
+                return Err(anyhow!("Request {}: reply-to email is empty", i));
+            }
+
+            let template = own_or_base(&r.template_uuid, &base.template_uuid);
+            let subject = own_or_base(&r.subject, &base.subject);
+            let text = own_or_base(&r.text, &base.text);
+            let html = own_or_base(&r.html, &base.html);
+            let category = own_or_base(&r.category, &base.category);
+
+            if !template.is_empty() {
+                for (name, value) in [
+                    ("subject", subject),
+                    ("text", text),
+                    ("html", html),
+                    ("category", category),
+                ] {
+                    if !value.is_empty() {
+                        return Err(anyhow!(
+                            "Request {}: '{}' is not allowed with 'template_uuid'",
+                            i,
+                            name
+                        ));
+                    }
+                }
+            } else {
+                if subject.is_empty() {
+                    return Err(anyhow!("Request {}: subject is empty", i));
+                }
+                if text.is_empty() && html.is_empty() {
+                    return Err(anyhow!("Request {}: text or HTML is empty", i));
+                }
+            }
+
+            check_attachments(&r.attachments, &format!("Request {}", i))?;
+        }
+
+        Ok(())
     }
 
     /// Sends the batch email using the Mailtrap API.
@@ -1006,61 +1127,7 @@ impl BatchEmail {
             return Err(anyhow!("Bearer token is empty"));
         }
 
-        if self.from.email.is_empty() {
-            return Err(anyhow!("From email is empty"));
-        }
-
-        if self.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-            return Err(anyhow!("Reply-To email is empty"));
-        }
-
-        if self.subject.is_empty() {
-            return Err(anyhow!("Subject is empty"));
-        }
-
-        if self.text.is_empty() && self.html.is_empty() {
-            return Err(anyhow!("Text or HTML is empty"));
-        }
-
-        if self.category.is_empty() {
-            return Err(anyhow!("Category is empty"));
-        }
-
-        if self.template_uuid.is_empty() {
-            return Err(anyhow!("Template UUID is empty"));
-        }
-
-        if self.requests.is_empty() {
-            return Err(anyhow!("Requests are empty"));
-        }
-
-        for request in &self.requests {
-            if request.from.email.is_empty() {
-                return Err(anyhow!("Request from email is empty"));
-            }
-            if request.to.is_empty() || request.to.iter().any(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request to email is empty"));
-            }
-            if request
-                .reply_to
-                .as_ref()
-                .is_some_and(|a| a.email.is_empty())
-            {
-                return Err(anyhow!("Request reply-to email is empty"));
-            }
-            if request.subject.is_empty() {
-                return Err(anyhow!("Request subject is empty"));
-            }
-            if request.text.is_empty() && request.html.is_empty() {
-                return Err(anyhow!("Request text or HTML is empty"));
-            }
-            if request.category.is_empty() {
-                return Err(anyhow!("Request category is empty"));
-            }
-            if request.template_uuid.is_empty() {
-                return Err(anyhow!("Request template UUID is empty"));
-            }
-        }
+        self.validate()?;
 
         let client = Client::new();
         let mut request = client.request(Method::POST, format!("{}api/batch", url));

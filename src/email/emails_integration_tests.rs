@@ -5,7 +5,7 @@ use crate::email::emails::{
 use serde_json::json;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{header, method, path},
+    matchers::{body_json, header, method, path},
 };
 
 #[test]
@@ -663,31 +663,31 @@ async fn email_send_fails_with_500() {
 #[test]
 fn batch_email_new() {
     let batch_email = BatchEmail::new();
-    assert_eq!(batch_email.from.to_string(), "");
-    assert!(batch_email.reply_to.is_none());
-    assert_eq!(batch_email.subject, String::new());
-    assert_eq!(batch_email.html, String::new());
-    assert_eq!(batch_email.text, String::new());
-    assert_eq!(batch_email.attachments.len(), 0);
-    assert_eq!(batch_email.headers.len(), 0);
-    assert_eq!(batch_email.category, String::new());
-    assert_eq!(batch_email.custom_variables.len(), 0);
-    assert_eq!(batch_email.template_uuid, String::new());
-    assert_eq!(batch_email.template_variables.len(), 0);
+    assert!(batch_email.base.from.is_none());
+    assert!(batch_email.base.reply_to.is_none());
+    assert_eq!(batch_email.base.subject, String::new());
+    assert_eq!(batch_email.base.html, String::new());
+    assert_eq!(batch_email.base.text, String::new());
+    assert_eq!(batch_email.base.attachments.len(), 0);
+    assert_eq!(batch_email.base.headers.len(), 0);
+    assert_eq!(batch_email.base.category, String::new());
+    assert_eq!(batch_email.base.custom_variables.len(), 0);
+    assert_eq!(batch_email.base.template_uuid, String::new());
+    assert_eq!(batch_email.base.template_variables.len(), 0);
     assert_eq!(batch_email.requests.len(), 0);
 }
 
 #[test]
 fn batch_email_set_from() {
     let batch_email = BatchEmail::new().from("test@example.com");
-    assert_eq!(batch_email.from.to_string(), "test@example.com");
+    assert_eq!(batch_email.base.from.unwrap().to_string(), "test@example.com");
 }
 
 #[test]
 fn batch_email_set_reply_to() {
     let batch_email = BatchEmail::new().reply_to("test@example.com");
     assert_eq!(
-        batch_email.reply_to.unwrap().to_string(),
+        batch_email.base.reply_to.unwrap().to_string(),
         "test@example.com"
     );
 }
@@ -695,68 +695,96 @@ fn batch_email_set_reply_to() {
 #[test]
 fn batch_email_set_subject() {
     let batch_email = BatchEmail::new().subject("test subject");
-    assert_eq!(batch_email.subject, "test subject");
+    assert_eq!(batch_email.base.subject, "test subject");
 }
 
 #[test]
 fn batch_email_set_html() {
     let batch_email = BatchEmail::new().html("test html");
-    assert_eq!(batch_email.html, "test html");
+    assert_eq!(batch_email.base.html, "test html");
 }
 
 #[test]
 fn batch_email_set_text() {
     let batch_email = BatchEmail::new().text("test text");
-    assert_eq!(batch_email.text, "test text");
+    assert_eq!(batch_email.base.text, "test text");
 }
 
 #[test]
 fn batch_email_set_attachments() {
     let batch_email = BatchEmail::new().attachments(vec![Attachment::new()]);
-    assert_eq!(batch_email.attachments.len(), 1);
+    assert_eq!(batch_email.base.attachments.len(), 1);
 }
 
 #[test]
 fn batch_email_set_attachment() {
     let batch_email = BatchEmail::new().attachment(Attachment::new());
-    assert_eq!(batch_email.attachments.len(), 1);
+    assert_eq!(batch_email.base.attachments.len(), 1);
 }
 
 #[test]
 fn batch_email_set_headers() {
     let batch_email = BatchEmail::new().headers(vec![Header::new().key("test").value("test")]);
-    assert_eq!(batch_email.headers.len(), 1);
-    assert_eq!(batch_email.headers.get("test").unwrap(), "test");
+    assert_eq!(batch_email.base.headers.len(), 1);
+    assert_eq!(batch_email.base.headers.get("test").unwrap(), "test");
 }
 
 #[test]
 fn batch_email_set_header() {
     let batch_email = BatchEmail::new().header("test", "test");
-    assert_eq!(batch_email.headers.len(), 1);
+    assert_eq!(batch_email.base.headers.len(), 1);
 }
 
 #[test]
 fn batch_email_omits_empty_headers() {
-    let json = serde_json::to_value(&BatchEmail::new()).unwrap();
-    assert!(json.get("headers").is_none());
+    let batch_email = BatchEmail::new().from("from@example.com");
+    let json = serde_json::to_value(&batch_email).unwrap();
+    assert!(json["base"].get("headers").is_none());
 }
 
 #[test]
-fn batch_email_serializes_only_set_fields() {
-    let batch_email = BatchEmail::new().from("from@example.com").request(
-        BatchEmailRequest::new()
-            .from("from@example.com")
-            .to("to@example.com"),
+fn batch_email_omits_empty_base() {
+    let batch_email =
+        BatchEmail::new().request(BatchEmailRequest::new().to("to@example.com"));
+    let json = serde_json::to_value(&batch_email).unwrap();
+    assert_eq!(
+        json,
+        json!({ "requests": [{ "to": [{ "email": "to@example.com" }] }] })
     );
+}
+
+#[test]
+fn batch_email_nests_shared_fields_under_base() {
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .subject("shared subject")
+        .text("shared text")
+        .request(BatchEmailRequest::new().to("to@example.com"));
     let json = serde_json::to_value(&batch_email).unwrap();
     assert_eq!(
         json,
         json!({
-            "from": { "email": "from@example.com" },
-            "requests": [{
+            "base": {
                 "from": { "email": "from@example.com" },
-                "to": [{ "email": "to@example.com" }]
-            }]
+                "subject": "shared subject",
+                "text": "shared text"
+            },
+            "requests": [{ "to": [{ "email": "to@example.com" }] }]
+        })
+    );
+}
+
+#[test]
+fn batch_email_serializes_only_set_fields() {
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .request(BatchEmailRequest::new().to("to@example.com"));
+    let json = serde_json::to_value(&batch_email).unwrap();
+    assert_eq!(
+        json,
+        json!({
+            "base": { "from": { "email": "from@example.com" } },
+            "requests": [{ "to": [{ "email": "to@example.com" }] }]
         })
     );
 }
@@ -764,31 +792,31 @@ fn batch_email_serializes_only_set_fields() {
 #[test]
 fn batch_email_set_custom_variables() {
     let batch_email = BatchEmail::new().custom_variables(vec![("test", "test")]);
-    assert_eq!(batch_email.custom_variables.len(), 1);
+    assert_eq!(batch_email.base.custom_variables.len(), 1);
 }
 
 #[test]
 fn batch_email_set_custom_variable() {
     let batch_email = BatchEmail::new().custom_variable("test", "test");
-    assert_eq!(batch_email.custom_variables.len(), 1);
+    assert_eq!(batch_email.base.custom_variables.len(), 1);
 }
 
 #[test]
 fn batch_email_set_template_uuid() {
     let batch_email = BatchEmail::new().template_uuid("test");
-    assert_eq!(batch_email.template_uuid, "test");
+    assert_eq!(batch_email.base.template_uuid, "test");
 }
 
 #[test]
 fn batch_email_set_template_variables() {
     let batch_email = BatchEmail::new().template_variables(vec![("test", "test")]);
-    assert_eq!(batch_email.template_variables.len(), 1);
+    assert_eq!(batch_email.base.template_variables.len(), 1);
 }
 
 #[test]
 fn batch_email_set_template_variable() {
     let batch_email = BatchEmail::new().template_variable("test", "test");
-    assert_eq!(batch_email.template_variables.len(), 1);
+    assert_eq!(batch_email.base.template_variables.len(), 1);
 }
 
 #[test]
@@ -806,7 +834,7 @@ fn batch_email_set_request() {
 #[test]
 fn batch_request_new() {
     let batch_request = BatchEmailRequest::new();
-    assert_eq!(batch_request.from.to_string(), "");
+    assert!(batch_request.from.is_none());
     assert_eq!(batch_request.to.len(), 0);
     assert_eq!(batch_request.cc.len(), 0);
     assert_eq!(batch_request.bcc.len(), 0);
@@ -817,7 +845,7 @@ fn batch_request_new() {
 #[test]
 fn batch_request_set_from() {
     let batch_request = BatchEmailRequest::new().from("test@example.com");
-    assert_eq!(batch_request.from.to_string(), "test@example.com");
+    assert_eq!(batch_request.from.unwrap().to_string(), "test@example.com");
 }
 
 #[test]
@@ -1014,111 +1042,48 @@ async fn batch_email_send_fails_with_empty_bearer_token() {
     assert_eq!(result.unwrap_err().to_string(), "Bearer token is empty");
 }
 
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_from_email() {
-    let batch_email = BatchEmail::new();
-    let result = batch_email
+async fn batch_validation_error(batch_email: BatchEmail) -> String {
+    batch_email
         .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "From email is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_subject() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com");
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Subject is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_text_and_html() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com")
-        .subject("test subject");
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Text or HTML is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_category() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com")
-        .subject("test subject")
-        .text("test text");
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Category is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_template_uuid() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com")
-        .subject("test subject")
-        .text("test text")
-        .category("test category");
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Template UUID is empty");
+        .await
+        .unwrap_err()
+        .to_string()
 }
 
 #[tokio::test]
 async fn batch_email_send_fails_with_empty_requests() {
     let batch_email = BatchEmail::new()
         .from("test@example.com")
-        .reply_to("test@example.com")
         .subject("test subject")
-        .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid");
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Requests are empty");
+        .text("test text");
+    assert_eq!(batch_validation_error(batch_email).await, "Requests are empty");
 }
 
 #[tokio::test]
-async fn batch_email_send_fails_with_empty_request_from_email() {
+async fn batch_email_send_fails_with_too_many_requests() {
+    let requests = (0..501)
+        .map(|_| BatchEmailRequest::new().to("to@example.com"))
+        .collect();
     let batch_email = BatchEmail::new()
         .from("test@example.com")
-        .reply_to("test@example.com")
         .subject("test subject")
         .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .to("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .text("test text")
-                .category("test category")
-                .template_uuid("test template uuid"),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
+        .requests(requests);
     assert_eq!(
-        result.unwrap_err().to_string(),
-        "Request from email is empty"
+        batch_validation_error(batch_email).await,
+        "A batch can have at most 500 requests"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_without_any_from() {
+    let batch_email = BatchEmail::new()
+        .subject("test subject")
+        .text("test text")
+        .request(BatchEmailRequest::new().to("to@example.com"));
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: from email is empty"
     );
 }
 
@@ -1126,140 +1091,222 @@ async fn batch_email_send_fails_with_empty_request_from_email() {
 async fn batch_email_send_fails_with_empty_request_to_email() {
     let batch_email = BatchEmail::new()
         .from("test@example.com")
-        .reply_to("test@example.com")
         .subject("test subject")
         .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .from("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .text("test text")
-                .html("test html")
-                .category("test category")
-                .template_uuid("test template uuid")
-                .template_variables(vec![("test", "test")]),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Request to email is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_request_subject() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com")
-        .subject("test subject")
-        .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .from("test@example.com")
-                .to("test@example.com")
-                .reply_to("test@example.com")
-                .text("test text")
-                .html("test html")
-                .category("test category")
-                .template_uuid("test template uuid")
-                .template_variables(vec![("test", "test")]),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Request subject is empty");
-}
-
-#[tokio::test]
-async fn batch_email_send_fails_with_empty_request_text_and_html() {
-    let batch_email = BatchEmail::new()
-        .from("test@example.com")
-        .reply_to("test@example.com")
-        .subject("test subject")
-        .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .from("test@example.com")
-                .to("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .category("test category")
-                .template_uuid("test template uuid")
-                .template_variables(vec![("test", "test")]),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
+        .request(BatchEmailRequest::new());
     assert_eq!(
-        result.unwrap_err().to_string(),
-        "Request text or HTML is empty"
+        batch_validation_error(batch_email).await,
+        "Request 0: to email is empty"
     );
 }
 
 #[tokio::test]
-async fn batch_email_send_fails_with_empty_request_category() {
-    let batch_email = BatchEmail::new()
+async fn batch_email_send_fails_with_empty_base_reply_to() {
+    let mut batch_email = BatchEmail::new()
         .from("test@example.com")
-        .reply_to("test@example.com")
         .subject("test subject")
         .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .from("test@example.com")
-                .to("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .text("test text")
-                .html("test html")
-                .template_uuid("test template uuid")
-                .template_variables(vec![("test", "test")]),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
-    assert_eq!(result.unwrap_err().to_string(), "Request category is empty");
+        .request(BatchEmailRequest::new().to("to@example.com"));
+    batch_email.base.reply_to = Some(Address::new());
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Base: reply-to email is empty"
+    );
 }
 
 #[tokio::test]
-async fn batch_email_send_fails_with_empty_request_template_uuid() {
+async fn batch_email_send_fails_without_any_subject() {
     let batch_email = BatchEmail::new()
         .from("test@example.com")
-        .reply_to("test@example.com")
+        .text("test text")
+        .request(BatchEmailRequest::new().to("to@example.com"));
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: subject is empty"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_without_any_text_or_html() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("test subject")
+        .request(BatchEmailRequest::new().to("one@example.com").text("own text"))
+        .request(BatchEmailRequest::new().to("two@example.com"));
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 1: text or HTML is empty"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_template_and_subject() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .template_uuid("test template uuid")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .subject("test subject"),
+        );
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: 'subject' is not allowed with 'template_uuid'"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_template_and_base_category() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .category("test category")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .template_uuid("test template uuid"),
+        );
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: 'category' is not allowed with 'template_uuid'"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_base_attachment_filename() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
         .subject("test subject")
         .text("test text")
-        .category("test category")
-        .template_uuid("test template uuid")
-        .requests(vec![
-            BatchEmailRequest::new()
-                .from("test@example.com")
-                .to("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .text("test text")
-                .html("test html")
-                .category("test category")
-                .template_variables(vec![("test", "test")]),
-        ]);
-    let result = batch_email
-        .send(Some("https://example.com"), Some("1234"), None)
-        .await;
-    assert!(result.is_err());
+        .attachment(Attachment::new().content(b"x".to_vec()))
+        .request(BatchEmailRequest::new().to("to@example.com"));
     assert_eq!(
-        result.unwrap_err().to_string(),
-        "Request template UUID is empty"
+        batch_validation_error(batch_email).await,
+        "Base: attachment filename is empty"
     );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_request_attachment_content() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("test subject")
+        .text("test text")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .attachment(Attachment::new().filename("x.txt")),
+        );
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: attachment content is empty"
+    );
+}
+
+async fn mount_batch_success(mock_server: &MockServer, expected_body: serde_json::Value) {
+    let response_body = json!({
+        "success": true,
+        "responses": [{ "success": true, "message_ids": ["id-1"] }]
+    });
+    Mock::given(method("POST"))
+        .and(path("/api/batch"))
+        .and(body_json(expected_body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response_body))
+        .expect(1)
+        .mount(mock_server)
+        .await;
+}
+
+#[tokio::test]
+async fn batch_email_send_uses_base_for_shared_fields() {
+    let mock_server = MockServer::start().await;
+    mount_batch_success(
+        &mock_server,
+        json!({
+            "base": {
+                "from": { "email": "from@example.com" },
+                "subject": "shared subject",
+                "text": "shared text"
+            },
+            "requests": [
+                { "to": [{ "email": "one@example.com" }] },
+                { "to": [{ "email": "two@example.com" }], "subject": "own subject" }
+            ]
+        }),
+    )
+    .await;
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .subject("shared subject")
+        .text("shared text")
+        .request(BatchEmailRequest::new().to("one@example.com"))
+        .request(
+            BatchEmailRequest::new()
+                .to("two@example.com")
+                .subject("own subject"),
+        );
+    let result = batch_email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+    assert_eq!(result.unwrap(), true);
+}
+
+#[tokio::test]
+async fn batch_email_send_succeeds_with_template_in_base() {
+    let mock_server = MockServer::start().await;
+    mount_batch_success(
+        &mock_server,
+        json!({
+            "base": {
+                "from": { "email": "from@example.com" },
+                "template_uuid": "test template uuid"
+            },
+            "requests": [{
+                "to": [{ "email": "to@example.com" }],
+                "template_variables": { "user_name": "Alice" }
+            }]
+        }),
+    )
+    .await;
+    let batch_email = BatchEmail::new()
+        .from("from@example.com")
+        .template_uuid("test template uuid")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .template_variable("user_name", "Alice"),
+        );
+    let result = batch_email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+    assert_eq!(result.unwrap(), true);
+}
+
+#[tokio::test]
+async fn batch_email_send_uses_request_from_without_base() {
+    let mock_server = MockServer::start().await;
+    mount_batch_success(
+        &mock_server,
+        json!({
+            "requests": [{
+                "from": { "email": "from@example.com" },
+                "to": [{ "email": "to@example.com" }],
+                "subject": "own subject",
+                "html": "<p>own html</p>"
+            }]
+        }),
+    )
+    .await;
+    let batch_email = BatchEmail::new().request(
+        BatchEmailRequest::new()
+            .from("from@example.com")
+            .to("to@example.com")
+            .subject("own subject")
+            .html("<p>own html</p>"),
+    );
+    let result = batch_email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+    assert_eq!(result.unwrap(), true);
 }
 
 fn setup_batch_email() -> BatchEmail {
@@ -1269,18 +1316,10 @@ fn setup_batch_email() -> BatchEmail {
         .subject("test subject")
         .text("test text")
         .category("test category")
-        .template_uuid("test template uuid")
         .requests(vec![
             BatchEmailRequest::new()
-                .from("test@example.com")
                 .to("test@example.com")
-                .reply_to("test@example.com")
-                .subject("test subject")
-                .text("test text")
-                .html("test html")
-                .category("test category")
-                .template_uuid("test template uuid")
-                .template_variables(vec![("test", "test")]),
+                .html("test html"),
         ])
 }
 

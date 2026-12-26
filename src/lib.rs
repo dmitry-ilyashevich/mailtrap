@@ -100,6 +100,11 @@
 //!
 //! ### Batch Sending and Templates
 //!
+//! Fields set on the batch apply to every request, and a request's own fields
+//! override them. A template provides the subject, text, HTML and category, so a
+//! message that uses `template_uuid` can't set any of them; use template
+//! variables to vary them per recipient.
+//!
 //! ```rust,no_run
 //! use mailtrap::{BatchEmail, BatchEmailRequest};
 //!
@@ -107,14 +112,14 @@
 //! async fn main() {
 //!     let request1 = BatchEmailRequest::new()
 //!         .to("recipient1@example.com")
-//!         .template_uuid("YOUR_TEMPLATE_UUID")
 //!         .template_variable("user_name", "Alice");
 //!
 //!     let request2 = BatchEmailRequest::new()
 //!         .to("recipient2@example.com")
-//!         .template_uuid("YOUR_TEMPLATE_UUID")
 //!         .template_variable("user_name", "Bob");
 //!
+//!     // Fields set on the batch go in `base` and apply to every request;
+//!     // a request's own fields override them.
 //!     let batch_email = BatchEmail::new()
 //!         .from("sender@example.com")
 //!         .template_uuid("YOUR_TEMPLATE_UUID")
