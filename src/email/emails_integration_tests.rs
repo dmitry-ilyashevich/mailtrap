@@ -1290,7 +1290,7 @@ async fn batch_email_send_fails_without_any_from() {
         .request(BatchEmailRequest::new().to("to@example.com"));
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Request 0: from email is empty"
+        "Request 0: From email is empty"
     );
 }
 
@@ -1365,7 +1365,7 @@ async fn batch_email_send_fails_with_empty_base_reply_to() {
     batch_email.base.reply_to = Some(Address::new());
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Base: reply-to email is empty"
+        "Base: Reply-to email is empty"
     );
 }
 
@@ -2051,5 +2051,151 @@ async fn email_send_returns_one_message_id_per_recipient() {
             message_ids: vec!["id-to".to_string(), "id-bcc".to_string()],
             errors: vec![],
         }
+    );
+}
+
+#[test]
+fn address_from_string_with_whitespace_only() {
+    assert!(Address::from_str("   ").is_err());
+}
+
+#[test]
+fn address_from_string_trims_whitespace() {
+    let address = Address::from_str("  \"Name\"  <  test@example.com >  ").unwrap();
+
+    assert_eq!(address.name, "Name");
+    assert_eq!(address.email, "test@example.com");
+}
+
+#[test]
+fn email_builders_with_empty_address_do_not_panic() {
+    let email = Email::new()
+        .from("")
+        .to("")
+        .tos(vec![""])
+        .cc("")
+        .ccs(vec![""])
+        .bcc("")
+        .bccs(vec![""])
+        .reply_to("");
+
+    assert_eq!(email.from, Address::new());
+    assert_eq!(email.to, vec![Address::new(), Address::new()]);
+    assert_eq!(email.cc, vec![Address::new(), Address::new()]);
+    assert_eq!(email.bcc, vec![Address::new(), Address::new()]);
+    assert_eq!(email.reply_to, Some(Address::new()));
+}
+
+#[test]
+fn batch_builders_with_empty_address_do_not_panic() {
+    let batch_email = BatchEmail::new().from(" ").reply_to("").request(
+        BatchEmailRequest::new()
+            .from("")
+            .to("")
+            .tos(vec![""])
+            .cc("")
+            .ccs(vec![""])
+            .bcc("")
+            .bccs(vec![""])
+            .reply_to(""),
+    );
+
+    assert_eq!(batch_email.base.from, Some(Address::new()));
+    assert_eq!(batch_email.base.reply_to, Some(Address::new()));
+
+    let request = &batch_email.requests[0];
+    assert_eq!(request.from, Some(Address::new()));
+    assert_eq!(request.to, vec![Address::new(), Address::new()]);
+    assert_eq!(request.cc, vec![Address::new(), Address::new()]);
+    assert_eq!(request.bcc, vec![Address::new(), Address::new()]);
+    assert_eq!(request.reply_to, Some(Address::new()));
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_to_string() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("")
+        .subject("s")
+        .text("t");
+
+    assert_eq!(email_validation_error(email).await, "To email is empty");
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_from_string() {
+    let email = Email::new()
+        .from("")
+        .to("to@example.com")
+        .subject("s")
+        .text("t");
+
+    assert_eq!(email_validation_error(email).await, "From email is empty");
+}
+
+#[tokio::test]
+async fn email_send_fails_with_whitespace_cc_string() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .cc("  ")
+        .subject("s")
+        .text("t");
+    assert_eq!(email_validation_error(email).await, "CC email is empty");
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_reply_to_email() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .reply_to("")
+        .subject("s")
+        .text("t");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Reply-to email is empty"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_from_string() {
+    let batch_email = BatchEmail::new()
+        .from("")
+        .subject("s")
+        .text("t")
+        .request(BatchEmailRequest::new().to("to@example.com"));
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: From email is empty"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_request_to_string() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .request(BatchEmailRequest::new().to(""));
+
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: To email is empty"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_empty_request_reply_to_string() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .request(BatchEmailRequest::new().to("to@example.com").reply_to(""));
+
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: Reply-to email is empty"
     );
 }

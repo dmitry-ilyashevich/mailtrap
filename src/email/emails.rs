@@ -10,7 +10,7 @@ use std::fmt::{self, Display};
 const DEFAULT_URL: &str = "https://send.api.mailtrap.io/";
 
 /// Represents an email address with an optional name.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Address {
     /// The name associated with the email address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -42,20 +42,22 @@ impl Address {
     /// Creates an `Address` from a string.
     ///
     /// The string can be in the format `"Name" <email@example.com>` or just `email@example.com`.
+    /// Surrounding whitespace is ignored, so an empty or whitespace-only string is an error.
     pub fn from_string(address: String) -> Result<Self, Error> {
+        let address = address.trim();
         if address.is_empty() {
             return Err(anyhow!("Empty address"));
         }
         if address.contains('<') {
             let parts = address.splitn(2, '<').collect::<Vec<&str>>();
             if parts.len() == 1 {
-                return Ok(Self::new().email(&address));
+                return Ok(Self::new().email(address));
             }
-            let name = parts[0].trim().replace('"', "").to_string();
-            let email = parts[1].trim().replace('>', "").to_string();
-            return Ok(Self::new().name(&name).email(&email));
+            let name = parts[0].replace('"', "");
+            let email = parts[1].replace('>', "");
+            return Ok(Self::new().name(name.trim()).email(email.trim()));
         }
-        Ok(Self::new().email(&address))
+        Ok(Self::new().email(address))
     }
 
     /// Creates an `Address` from a string slice.
@@ -80,6 +82,13 @@ impl Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.to_string())
     }
+}
+
+/// Parses an address for a builder. An address that can't be parsed (an empty or
+/// whitespace-only string) becomes an empty `Address` instead of a panic, and `send`
+/// reports it, such as `To email is empty`.
+fn parse_address(address: &str) -> Address {
+    Address::from_str(address).unwrap_or_default()
 }
 
 mod base64_content {
@@ -388,15 +397,19 @@ impl Email {
     }
 
     /// Sets the sender address.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn from(mut self, from: &str) -> Self {
-        self.from = Address::from_str(from).unwrap();
+        self.from = parse_address(from);
         self
     }
 
     /// Adds multiple recipients.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn tos(mut self, tos: Vec<&str>) -> Self {
         for to in tos {
-            self.to.push(Address::from_str(to).unwrap());
+            self.to.push(parse_address(to));
         }
         self
     }
@@ -404,15 +417,19 @@ impl Email {
     /// Adds the recipient.
     ///
     /// The API accepts at most 1000 addresses in `to`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn to(mut self, to: &str) -> Self {
-        self.to.push(Address::from_str(to).unwrap());
+        self.to.push(parse_address(to));
         self
     }
 
     /// Adds multiple CC recipients.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn ccs(mut self, ccs: Vec<&str>) -> Self {
         for cc in ccs {
-            self.cc.push(Address::from_str(cc).unwrap());
+            self.cc.push(parse_address(cc));
         }
         self
     }
@@ -420,15 +437,19 @@ impl Email {
     /// Adds a CC recipient.
     ///
     /// The API accepts at most 1000 addresses in `cc`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn cc(mut self, cc: &str) -> Self {
-        self.cc.push(Address::from_str(cc).unwrap());
+        self.cc.push(parse_address(cc));
         self
     }
 
     /// Adds multiple BCC recipients.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn bccs(mut self, bccs: Vec<&str>) -> Self {
         for bcc in bccs {
-            self.bcc.push(Address::from_str(bcc).unwrap());
+            self.bcc.push(parse_address(bcc));
         }
         self
     }
@@ -436,14 +457,18 @@ impl Email {
     /// Adds a BCC recipient.
     ///
     /// The API accepts at most 1000 addresses in `bcc`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn bcc(mut self, bcc: &str) -> Self {
-        self.bcc.push(Address::from_str(bcc).unwrap());
+        self.bcc.push(parse_address(bcc));
         self
     }
 
     /// Sets the Reply-To address.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn reply_to(mut self, reply_to: &str) -> Self {
-        self.reply_to = Some(Address::from_str(reply_to).unwrap());
+        self.reply_to = Some(parse_address(reply_to));
         self
     }
 
@@ -605,6 +630,10 @@ impl Email {
             return Err(anyhow!("From email is empty"));
         }
 
+        if self.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
+            return Err(anyhow!("Reply-to email is empty"));
+        }
+
         check_content(
             &self.template_uuid,
             &self.subject,
@@ -722,15 +751,19 @@ impl BatchEmailRequest {
     }
 
     /// Sets the sender address for this request, overriding the batch's.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn from(mut self, from: &str) -> Self {
-        self.from = Some(Address::from_str(from).unwrap());
+        self.from = Some(parse_address(from));
         self
     }
 
     /// Adds multiple recipients for this request.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn tos(mut self, tos: Vec<&str>) -> Self {
         for to in tos {
-            self.to.push(Address::from_str(to).unwrap());
+            self.to.push(parse_address(to));
         }
         self
     }
@@ -738,15 +771,19 @@ impl BatchEmailRequest {
     /// Adds the recipient address for this request.
     ///
     /// The API accepts at most 1000 addresses in `to`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn to(mut self, to: &str) -> Self {
-        self.to.push(Address::from_str(to).unwrap());
+        self.to.push(parse_address(to));
         self
     }
 
     /// Adds multiple CC recipients.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn ccs(mut self, ccs: Vec<&str>) -> Self {
         for cc in ccs {
-            self.cc.push(Address::from_str(cc).unwrap());
+            self.cc.push(parse_address(cc));
         }
         self
     }
@@ -754,15 +791,19 @@ impl BatchEmailRequest {
     /// Adds a single CC recipient.
     ///
     /// The API accepts at most 1000 addresses in `cc`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn cc(mut self, cc: &str) -> Self {
-        self.cc.push(Address::from_str(cc).unwrap());
+        self.cc.push(parse_address(cc));
         self
     }
 
     /// Adds multiple BCC recipients.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn bccs(mut self, bccs: Vec<&str>) -> Self {
         for bcc in bccs {
-            self.bcc.push(Address::from_str(bcc).unwrap());
+            self.bcc.push(parse_address(bcc));
         }
         self
     }
@@ -770,14 +811,18 @@ impl BatchEmailRequest {
     /// Adds a single BCC recipient.
     ///
     /// The API accepts at most 1000 addresses in `bcc`.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn bcc(mut self, bcc: &str) -> Self {
-        self.bcc.push(Address::from_str(bcc).unwrap());
+        self.bcc.push(parse_address(bcc));
         self
     }
 
     /// Sets the Reply-To address.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn reply_to(mut self, reply_to: &str) -> Self {
-        self.reply_to = Some(Address::from_str(reply_to).unwrap());
+        self.reply_to = Some(parse_address(reply_to));
         self
     }
 
@@ -1033,14 +1078,18 @@ impl BatchEmail {
     }
 
     /// Sets the sender address for the batch.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn from(mut self, from: &str) -> Self {
-        self.base.from = Some(Address::from_str(from).unwrap());
+        self.base.from = Some(parse_address(from));
         self
     }
 
     /// Sets the Reply-To address for the batch.
+    ///
+    /// An empty address doesn't panic: `send` returns an error for it.
     pub fn reply_to(mut self, reply_to: &str) -> Self {
-        self.base.reply_to = Some(Address::from_str(reply_to).unwrap());
+        self.base.reply_to = Some(parse_address(reply_to));
         self
     }
 
@@ -1180,19 +1229,19 @@ impl BatchEmail {
             ));
         }
         if base.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-            return Err(anyhow!("Base: reply-to email is empty"));
+            return Err(anyhow!("Base: Reply-to email is empty"));
         }
         check_attachments(&base.attachments).map_err(|e| anyhow!("Base: {}", e))?;
 
         for (i, r) in self.requests.iter().enumerate() {
             let from = r.from.as_ref().or(base.from.as_ref());
             if from.is_none_or(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request {}: from email is empty", i));
+                return Err(anyhow!("Request {}: From email is empty", i));
             }
             check_recipients(&r.to, &r.cc, &r.bcc).map_err(|e| anyhow!("Request {}: {}", i, e))?;
 
             if r.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request {}: reply-to email is empty", i));
+                return Err(anyhow!("Request {}: Reply-to email is empty", i));
             }
 
             let template = own_or_base(&r.template_uuid, &base.template_uuid);
