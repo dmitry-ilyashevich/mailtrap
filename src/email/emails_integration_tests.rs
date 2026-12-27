@@ -1752,3 +1752,214 @@ async fn batch_email_send_fails_with_500() {
         "Failed to send batch email: test error"
     );
 }
+
+fn many_addresses(n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("user{}@example.com", i)).collect()
+}
+
+fn as_strs(addresses: &[String]) -> Vec<&str> {
+    addresses.iter().map(String::as_str).collect()
+}
+
+async fn mount_send_success(mock_server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "success": true, "message_ids": ["id-1"] })),
+        )
+        .expect(1)
+        .mount(mock_server)
+        .await;
+}
+
+#[tokio::test]
+async fn email_send_fails_with_too_many_to_addresses() {
+    let to = many_addresses(1001);
+    let email = Email::new()
+        .from("test@example.com")
+        .tos(as_strs(&to))
+        .subject("s")
+        .text("t");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Too many 'to' addresses (at most 1000)"
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_with_too_many_cc_addresses() {
+    let cc = many_addresses(1001);
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .ccs(as_strs(&cc))
+        .subject("s")
+        .text("t");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Too many 'cc' addresses (at most 1000)"
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_with_too_many_bcc_addresses() {
+    let bcc = many_addresses(1001);
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .bccs(as_strs(&bcc))
+        .subject("s")
+        .text("t");
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Too many 'bcc' addresses (at most 1000)"
+    );
+}
+
+#[tokio::test]
+async fn email_send_succeeds_with_1000_addresses_in_each_field() {
+    let mock_server = MockServer::start().await;
+    mount_send_success(&mock_server).await;
+
+    let addresses = many_addresses(1000);
+    let email = Email::new()
+        .from("test@example.com")
+        .tos(as_strs(&addresses))
+        .ccs(as_strs(&addresses))
+        .bccs(as_strs(&addresses))
+        .subject("s")
+        .text("t");
+    let result = email
+        .send(Some(&format!("{}/", mock_server.uri())), Some("1234"), None)
+        .await;
+
+    assert!(result.is_ok(), "{:?}", result);
+}
+
+#[tokio::test]
+async fn email_send_fails_with_category_over_255_characters() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t")
+        .category(&"a".repeat(256));
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "category must be shorter than 256 characters"
+    );
+}
+
+#[tokio::test]
+async fn email_send_succeeds_with_255_character_category() {
+    // 255 two-byte characters: the limit counts characters, not bytes.
+    let mock_server = MockServer::start().await;
+    mount_send_success(&mock_server).await;
+
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t")
+        .category(&"é".repeat(255));
+    let result = email
+        .send(Some(&format!("{}/", mock_server.uri())), Some("1234"), None)
+        .await;
+
+    assert!(result.is_ok(), "{:?}", result);
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_too_many_request_cc_addresses() {
+    let cc = many_addresses(1001);
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .ccs(as_strs(&cc)),
+        );
+
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: Too many 'cc' addresses (at most 1000)"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_base_category_over_255_characters() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .category(&"a".repeat(256))
+        .request(BatchEmailRequest::new().to("to@example.com"));
+
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 0: category must be shorter than 256 characters"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_request_category_over_255_characters() {
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .request(BatchEmailRequest::new().to("to@example.com"))
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .category(&"a".repeat(256)),
+        );
+
+    assert_eq!(
+        batch_validation_error(batch_email).await,
+        "Request 1: category must be shorter than 256 characters"
+    );
+}
+
+#[tokio::test]
+async fn batch_email_send_fails_with_payload_over_50_mb() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/batch"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&mock_server)
+        .await;
+
+    // 40 MiB of content is about 53 MiB once base64-encoded.
+    let attachment = Attachment::new()
+        .filename("big.bin")
+        .content(vec![0u8; 40 * 1024 * 1024]);
+    let batch_email = BatchEmail::new()
+        .from("test@example.com")
+        .subject("s")
+        .text("t")
+        .request(
+            BatchEmailRequest::new()
+                .to("to@example.com")
+                .attachment(attachment),
+        );
+    let error = batch_email
+        .send(Some(&format!("{}/", mock_server.uri())), Some("1234"), None)
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.starts_with("Batch payload is "), "{}", error);
+    assert!(
+        error.ends_with(" bytes, more than the 50 MB limit"),
+        "{}",
+        error
+    );
+}

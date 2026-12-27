@@ -402,6 +402,8 @@ impl Email {
     }
 
     /// Adds the recipient.
+    ///
+    /// The API accepts at most 1000 addresses in `to`.
     pub fn to(mut self, to: &str) -> Self {
         self.to.push(Address::from_str(to).unwrap());
         self
@@ -416,6 +418,8 @@ impl Email {
     }
 
     /// Adds a CC recipient.
+    ///
+    /// The API accepts at most 1000 addresses in `cc`.
     pub fn cc(mut self, cc: &str) -> Self {
         self.cc.push(Address::from_str(cc).unwrap());
         self
@@ -430,6 +434,8 @@ impl Email {
     }
 
     /// Adds a BCC recipient.
+    ///
+    /// The API accepts at most 1000 addresses in `bcc`.
     pub fn bcc(mut self, bcc: &str) -> Self {
         self.bcc.push(Address::from_str(bcc).unwrap());
         self
@@ -492,6 +498,8 @@ impl Email {
     ///
     /// Not allowed when the email uses a template (`template_uuid`): the template
     /// provides it, and the API rejects the email.
+    ///
+    /// At most 255 characters.
     pub fn category(mut self, category: &str) -> Self {
         self.category = category.to_string();
         self
@@ -733,6 +741,8 @@ impl BatchEmailRequest {
     }
 
     /// Adds the recipient address for this request.
+    ///
+    /// The API accepts at most 1000 addresses in `to`.
     pub fn to(mut self, to: &str) -> Self {
         self.to.push(Address::from_str(to).unwrap());
         self
@@ -747,6 +757,8 @@ impl BatchEmailRequest {
     }
 
     /// Adds a single CC recipient.
+    ///
+    /// The API accepts at most 1000 addresses in `cc`.
     pub fn cc(mut self, cc: &str) -> Self {
         self.cc.push(Address::from_str(cc).unwrap());
         self
@@ -761,6 +773,8 @@ impl BatchEmailRequest {
     }
 
     /// Adds a single BCC recipient.
+    ///
+    /// The API accepts at most 1000 addresses in `bcc`.
     pub fn bcc(mut self, bcc: &str) -> Self {
         self.bcc.push(Address::from_str(bcc).unwrap());
         self
@@ -829,6 +843,8 @@ impl BatchEmailRequest {
     ///
     /// Not allowed when this request or the batch uses a template (`template_uuid`):
     /// the template provides it, and the API rejects the message.
+    ///
+    /// At most 255 characters.
     pub fn category(mut self, category: &str) -> Self {
         self.category = category.to_string();
         self
@@ -879,6 +895,15 @@ impl BatchEmailRequest {
 /// The most requests the API accepts in one batch.
 const MAX_BATCH_REQUESTS: usize = 500;
 
+/// The most addresses the API accepts in each of to, cc and bcc.
+const MAX_RECIPIENTS: usize = 1000;
+
+/// The longest category the API accepts, in characters.
+const MAX_CATEGORY_CHARS: usize = 255;
+
+/// The largest batch payload the API accepts, attachments included (50 MB).
+const MAX_BATCH_BYTES: usize = 50 * 1024 * 1024;
+
 /// Returns the request's own value, or the base's when the request leaves it empty.
 fn own_or_base<'a>(own: &'a str, base: &'a str) -> &'a str {
     if own.is_empty() { base } else { own }
@@ -896,10 +921,19 @@ fn check_attachments(attachments: &[Attachment], ctx: &str) -> Result<(), Error>
 }
 
 /// Checks recipients the way the API does: at least one of to, cc or bcc,
-/// and no address without an email.
+/// at most 1000 addresses in each, and no address without an email.
 fn check_recipients(to: &[Address], cc: &[Address], bcc: &[Address]) -> Result<(), &'static str> {
     if to.is_empty() && cc.is_empty() && bcc.is_empty() {
         return Err("'to', 'cc' or 'bcc' address is required");
+    }
+    if to.len() > MAX_RECIPIENTS {
+        return Err("Too many 'to' addresses (at most 1000)");
+    }
+    if cc.len() > MAX_RECIPIENTS {
+        return Err("Too many 'cc' addresses (at most 1000)");
+    }
+    if bcc.len() > MAX_RECIPIENTS {
+        return Err("Too many 'bcc' addresses (at most 1000)");
     }
     if to.iter().any(|a| a.email.is_empty()) {
         return Err("To email is empty");
@@ -915,7 +949,7 @@ fn check_recipients(to: &[Address], cc: &[Address], bcc: &[Address]) -> Result<(
 
 /// Checks the message content the way the API does: a template provides the subject,
 /// text, HTML and category, so none of them may be set with one; without a template,
-/// a subject and text or HTML are required.
+/// a subject and text or HTML are required, and the category is at most 255 characters.
 fn check_content(
     template: &str,
     subject: &str,
@@ -941,6 +975,12 @@ fn check_content(
     }
     if text.is_empty() && html.is_empty() {
         return Err("Text or HTML is empty".to_string());
+    }
+    if category.chars().count() > MAX_CATEGORY_CHARS {
+        return Err(format!(
+            "category must be shorter than {} characters",
+            MAX_CATEGORY_CHARS + 1
+        ));
     }
     Ok(())
 }
@@ -1064,6 +1104,8 @@ impl BatchEmail {
     ///
     /// Not allowed when the batch or a request uses a template (`template_uuid`):
     /// the template provides it, and the API rejects those messages.
+    ///
+    /// At most 255 characters.
     pub fn category(mut self, category: &str) -> Self {
         self.base.category = category.to_string();
         self
@@ -1190,6 +1232,9 @@ impl BatchEmail {
     /// reports each message's result in `responses`, in the order of `requests`. Check
     /// [`BatchEmailResponse::all_sent`] or [`BatchEmailResponse::failures`]. Don't retry the
     /// whole batch on a partial failure: the other messages were already sent.
+    ///
+    /// The API accepts at most 500 requests and a 50 MB payload, attachments included
+    /// (base64 makes them about a third larger). A larger batch is rejected before it's sent.
     pub async fn send(
         &self,
         url: Option<&str>,
@@ -1242,7 +1287,22 @@ impl BatchEmail {
             request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
         }
 
-        let response = match request.json(&self).send().await {
+        // Serialize once, so the size can be checked before anything is uploaded.
+        let body = serde_json::to_vec(&self)
+            .map_err(|e| anyhow!("Failed to serialize batch email: {}", e))?;
+        if body.len() > MAX_BATCH_BYTES {
+            return Err(anyhow!(
+                "Batch payload is {} bytes, more than the 50 MB limit",
+                body.len()
+            ));
+        }
+
+        let response = match request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+        {
             Ok(response) => response,
             Err(e) => return Err(anyhow!("Failed to send batch email: {}", e)),
         };

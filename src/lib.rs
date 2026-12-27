@@ -130,6 +130,11 @@
 //! message that uses `template_uuid` can't set any of them; use template
 //! variables to vary them per recipient.
 //!
+//! The API's limits are checked before sending: at most 500 requests per batch,
+//! 1000 addresses each in `to`, `cc` and `bcc`, a category of at most 255
+//! characters, and a 50 MB batch payload, attachments included (base64 makes
+//! them about a third larger).
+//!
 //! ```rust,no_run
 //! use mailtrap::{BatchEmail, BatchEmailRequest};
 //!

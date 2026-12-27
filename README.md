@@ -138,6 +138,8 @@ You can send emails to multiple recipients in a batch, and use templates with va
 
 Fields set on the batch apply to every request, and a request's own fields override them. A template provides the subject, text, HTML and category, so a message that uses `template_uuid` can't set any of them, on the batch or on a request: the API rejects it with `'subject' is not allowed with 'template_uuid'`. To vary them per recipient, use template variables.
 
+The API's limits are checked before sending: at most 500 requests per batch, 1000 addresses each in `to`, `cc` and `bcc`, a category of at most 255 characters, and a 50 MB batch payload, attachments included (base64 makes them about a third larger).
+
 ```rust,no_run
 use mailtrap::{BatchEmail, BatchEmailRequest};
 
