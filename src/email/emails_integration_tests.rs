@@ -1432,9 +1432,10 @@ async fn batch_email_send_fails_with_empty_base_attachment_filename() {
         .text("test text")
         .attachment(Attachment::new().content(b"x".to_vec()))
         .request(BatchEmailRequest::new().to("to@example.com"));
+
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Base: attachment filename is empty"
+        "Base: Attachment filename is empty"
     );
 }
 
@@ -1449,9 +1450,10 @@ async fn batch_email_send_fails_with_empty_request_attachment_content() {
                 .to("to@example.com")
                 .attachment(Attachment::new().filename("x.txt")),
         );
+
     assert_eq!(
         batch_validation_error(batch_email).await,
-        "Request 0: attachment content is empty"
+        "Request 0: Attachment content is empty"
     );
 }
 
@@ -1961,5 +1963,35 @@ async fn batch_email_send_fails_with_payload_over_50_mb() {
         error.ends_with(" bytes, more than the 50 MB limit"),
         "{}",
         error
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_attachment_filename() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t")
+        .attachments(vec![Attachment::new().content(b"x".to_vec())]);
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Attachment filename is empty"
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_with_empty_attachment_content() {
+    let email = Email::new()
+        .from("test@example.com")
+        .to("to@example.com")
+        .subject("s")
+        .text("t")
+        .attachments(vec![Attachment::new().filename("x.txt")]);
+
+    assert_eq!(
+        email_validation_error(email).await,
+        "Attachment content is empty"
     );
 }

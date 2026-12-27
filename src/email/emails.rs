@@ -613,13 +613,7 @@ impl Email {
         )
         .map_err(|e| anyhow!("{}", e))?;
 
-        if self.attachments.iter().any(|a| a.filename.is_empty()) {
-            return Err(anyhow!("Attachment filename is empty"));
-        }
-
-        if self.attachments.iter().any(|a| a.content.is_empty()) {
-            return Err(anyhow!("Attachment content is empty"));
-        }
+        check_attachments(&self.attachments).map_err(|e| anyhow!("{}", e))?;
 
         let client = Client::new();
         let mut request = client.request(Method::POST, format!("{}api/send", url));
@@ -909,14 +903,16 @@ fn own_or_base<'a>(own: &'a str, base: &'a str) -> &'a str {
     if own.is_empty() { base } else { own }
 }
 
-/// Rejects attachments without a filename or content.
-fn check_attachments(attachments: &[Attachment], ctx: &str) -> Result<(), Error> {
+/// Rejects attachments without a filename or content (both required by the API).
+fn check_attachments(attachments: &[Attachment]) -> Result<(), &'static str> {
     if attachments.iter().any(|a| a.filename.is_empty()) {
-        return Err(anyhow!("{}: attachment filename is empty", ctx));
+        return Err("Attachment filename is empty");
     }
+
     if attachments.iter().any(|a| a.content.is_empty()) {
-        return Err(anyhow!("{}: attachment content is empty", ctx));
+        return Err("Attachment content is empty");
     }
+
     Ok(())
 }
 
@@ -1185,7 +1181,7 @@ impl BatchEmail {
         if base.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
             return Err(anyhow!("Base: reply-to email is empty"));
         }
-        check_attachments(&base.attachments, "Base")?;
+        check_attachments(&base.attachments).map_err(|e| anyhow!("Base: {}", e))?;
 
         for (i, r) in self.requests.iter().enumerate() {
             let from = r.from.as_ref().or(base.from.as_ref());
@@ -1207,7 +1203,7 @@ impl BatchEmail {
             check_content(template, subject, text, html, category)
                 .map_err(|e| anyhow!("Request {}: {}", i, e))?;
 
-            check_attachments(&r.attachments, &format!("Request {}", i))?;
+            check_attachments(&r.attachments).map_err(|e| anyhow!("Request {}: {}", i, e))?;
         }
 
         Ok(())
