@@ -1,5 +1,5 @@
 use anyhow::{Error, Result, anyhow};
-use reqwest::{Client, Method, Url};
+use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
 
@@ -538,7 +538,7 @@ impl Access {
             None => default_access_url_with_params(account_id, domain_ids, inbox_ids, project_ids)?,
         };
 
-        let client = Client::new();
+        let client = crate::http::client::http_client()?;
         let mut request = client.request(Method::GET, url.clone());
 
         if api_key.is_some() {
@@ -633,7 +633,7 @@ impl Access {
             None => default_remove_access_url_with_params(account_id, account_access_id)?,
         };
 
-        let client = Client::new();
+        let client = crate::http::client::http_client()?;
         let mut request = client.request(Method::DELETE, url.clone());
 
         if api_key.is_some() {

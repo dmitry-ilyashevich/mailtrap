@@ -2199,3 +2199,45 @@ async fn batch_email_send_fails_with_empty_request_reply_to_string() {
         "Request 0: Reply-to email is empty"
     );
 }
+
+#[tokio::test]
+async fn email_send_sends_default_user_agent() {
+    let _guard = crate::http::client::test_lock::lock_user_agent().await;
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .and(header("User-Agent", crate::DEFAULT_USER_AGENT))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "success": true, "message_ids": ["id-1"] })),
+        )
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = setup_email()
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert!(result.is_ok(), "{:?}", result);
+}
+
+#[tokio::test]
+async fn batch_email_send_sends_default_user_agent() {
+    let _guard = crate::http::client::test_lock::lock_user_agent().await;
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/batch"))
+        .and(header("User-Agent", crate::DEFAULT_USER_AGENT))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "responses": [{ "success": true, "message_ids": ["id-1"] }]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = setup_batch_email()
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert!(result.unwrap().all_sent());
+}

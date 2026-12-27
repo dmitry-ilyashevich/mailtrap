@@ -176,9 +176,28 @@ async fn accounts_list_fails_with_401() {
         .mount(&mock_server)
         .await;
     let result = accounts.list(Some(url.as_str()), Some("1234"), None).await;
+
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().to_string(),
         "Failed to list accounts: Unauthorized"
     );
+}
+
+#[tokio::test]
+async fn accounts_list_sends_default_user_agent() {
+    let _guard = crate::http::client::test_lock::lock_user_agent().await;
+    let mock_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/accounts"))
+        .and(header("User-Agent", crate::DEFAULT_USER_AGENT))
+        .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let result = Accounts::new()
+        .list(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert!(result.unwrap().is_empty());
 }

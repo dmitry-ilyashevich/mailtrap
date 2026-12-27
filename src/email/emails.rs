@@ -2,7 +2,7 @@
 //! using the Mailtrap API.
 
 use anyhow::{Error, Result, anyhow};
-use reqwest::{Client, Method, Url};
+use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
@@ -645,7 +645,7 @@ impl Email {
 
         check_attachments(&self.attachments).map_err(|e| anyhow!("{}", e))?;
 
-        let client = Client::new();
+        let client = crate::http::client::http_client()?;
         let mut request = client.request(Method::POST, format!("{}api/send", url));
 
         if api_key.is_some() {
@@ -1322,7 +1322,7 @@ impl BatchEmail {
 
         self.validate()?;
 
-        let client = Client::new();
+        let client = crate::http::client::http_client()?;
         let mut request = client.request(Method::POST, format!("{}api/batch", url));
 
         if api_key.is_some() {

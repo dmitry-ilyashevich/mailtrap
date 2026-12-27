@@ -177,6 +177,20 @@ async fn main() {
 }
 ```
 
+## User-Agent
+
+Mailtrap's API documentation asks clients to send a `User-Agent`:
+
+> Use a normal HTTP client `User-Agent` (as typical browsers and `curl` do); bare requests without one may be blocked by edge protection.
+
+Every request this crate makes sends `mailtrap-rust/<version> (https://github.com/m3talsmith/mailtrap)` (`mailtrap::DEFAULT_USER_AGENT`). To identify your own application, set it once at startup, before sending:
+
+```rust
+mailtrap::set_user_agent("my-app/1.2 (https://example.com)").expect("valid User-Agent");
+```
+
+The value applies to every request made after the call, from any thread. An empty value, or one that isn't a valid HTTP header value, is rejected and the current value is kept. `mailtrap::user_agent()` returns the value in use.
+
 ## Account Access
 
 You can manage and inspect account access permissions using the `Access` client.
@@ -277,6 +291,7 @@ async fn main() {
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
 - **Templates**: Send single or batch emails from Mailtrap templates, with template and custom variables.
 - **Categories**: Tag your emails with categories for analytics.
+- **User-Agent**: Sent on every request, as Mailtrap asks, and configurable with `set_user_agent`.
 - **Account Management**: List all accounts available to the authenticated user.
 - **Access Control**: Manage and inspect account access permissions.
 

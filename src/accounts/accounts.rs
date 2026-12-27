@@ -1,5 +1,5 @@
 use anyhow::{Error, Result, anyhow};
-use reqwest::{Client, Method, Url};
+use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
 
@@ -194,7 +194,7 @@ impl Accounts {
             None => default_accounts_url()?,
         };
 
-        let client = Client::new();
+        let client = crate::http::client::http_client()?;
         let mut request = client.request(Method::GET, url.clone());
 
         if api_key.is_some() {

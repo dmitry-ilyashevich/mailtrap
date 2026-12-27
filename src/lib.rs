@@ -165,6 +165,24 @@
 //! }
 //! ```
 //!
+//! ### User-Agent
+//!
+//! Mailtrap's API documentation asks clients to send a `User-Agent`:
+//!
+//! > Use a normal HTTP client `User-Agent` (as typical browsers and `curl` do); bare
+//! > requests without one may be blocked by edge protection.
+//!
+//! Every request this crate makes sends [`DEFAULT_USER_AGENT`]. To identify your own
+//! application, set it once at startup, before sending:
+//!
+//! ```rust
+//! mailtrap::set_user_agent("my-app/1.2 (https://example.com)").expect("valid User-Agent");
+//! assert_eq!(mailtrap::user_agent(), "my-app/1.2 (https://example.com)");
+//! ```
+//!
+//! The value applies to every request made after the call. An empty value, or one that
+//! isn't a valid HTTP header value, is rejected and the current value is kept.
+//!
 //! ### Account Access
 //!
 //! ```rust,no_run
@@ -226,3 +244,6 @@ pub use access::*;
 
 pub mod accounts;
 pub use accounts::*;
+
+pub mod http;
+pub use http::*;
