@@ -27,7 +27,7 @@ async fn main() {
         .text("This is a test email sent from Rust using the Mailtrap API.")
         .category("test");
 
-    // send returns a Result<bool, Error>
+    // send returns a Result<EmailResponse, Error>, with one message ID per recipient
     // You need to provide the API endpoint and your API token.
     // The API endpoint is usually "https://send.api.mailtrap.io/" for production.
     // For accounts hosted in the EU region, use "https://send.api.eu.mailtrap.io/".
@@ -38,13 +38,7 @@ async fn main() {
     ).await;
 
     match res {
-        Ok(success) => {
-            if success {
-                println!("Email sent successfully!");
-            } else {
-                println!("Failed to send email.");
-            }
-        }
+        Ok(response) => println!("Email sent: {:?}", response.message_ids),
         Err(e) => eprintln!("Error: {}", e),
     }
 }

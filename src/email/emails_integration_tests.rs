@@ -1,7 +1,7 @@
 #[cfg(test)]
 use crate::email::emails::{
     Address, Attachment, BatchEmail, BatchEmailInnerResponse, BatchEmailRequest,
-    BatchEmailResponse, ContentType, Disposition, Email, Header,
+    BatchEmailResponse, ContentType, Disposition, Email, EmailResponse, Header,
 };
 use serde_json::json;
 use wiremock::{
@@ -540,7 +540,7 @@ async fn email_send_succeeds_with_template() {
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
 
-    assert_eq!(result.unwrap(), true);
+    assert_eq!(result.unwrap().message_ids, vec!["id-1"]);
 }
 
 #[tokio::test]
@@ -634,7 +634,7 @@ async fn email_send_succeeds_with_only_bcc() {
     let result = email
         .send(Some(mock_server.uri().as_str()), Some("1234"), None)
         .await;
-    assert_eq!(result.unwrap(), true);
+    assert_eq!(result.unwrap().message_ids, vec!["id-1"]);
 }
 
 #[tokio::test]
@@ -747,9 +747,15 @@ async fn email_send_succeeds_with_200() {
         .expect(1)
         .mount(&mock_server)
         .await;
+
     let result = email.send(Some(url.as_str()), Some("1234"), None).await;
-    assert_eq!(result.is_ok(), true);
-    assert_eq!(result.unwrap(), true);
+    let response = result.unwrap();
+
+    assert!(response.success);
+    assert_eq!(
+        response.message_ids,
+        vec!["0c7fd939-02cf-11ed-88c2-0a58a9feac02"]
+    );
 }
 
 #[tokio::test]
@@ -1993,5 +1999,57 @@ async fn email_send_fails_with_empty_attachment_content() {
     assert_eq!(
         email_validation_error(email).await,
         "Attachment content is empty"
+    );
+}
+
+#[tokio::test]
+async fn email_send_fails_when_success_is_false() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": false,
+            "errors": ["something went wrong"]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    let result = setup_email()
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await;
+
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Failed to send email: something went wrong"
+    );
+}
+
+#[tokio::test]
+async fn email_send_returns_one_message_id_per_recipient() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/send"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "message_ids": ["id-to", "id-bcc"]
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    let email = setup_email().bcc("bcc@example.com");
+    let response = email
+        .send(Some(mock_server.uri().as_str()), Some("1234"), None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response,
+        EmailResponse {
+            success: true,
+            message_ids: vec!["id-to".to_string(), "id-bcc".to_string()],
+            errors: vec![],
+        }
     );
 }

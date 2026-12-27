@@ -558,13 +558,14 @@ impl Email {
     ///
     /// # Returns
     ///
-    /// Returns `Ok(true)` if the email was sent successfully, or an `Error` if validation failed or the API returned an error.
+    /// Returns the API's [`EmailResponse`], with one message ID per recipient in
+    /// `message_ids`, or an `Error` if validation failed or the API rejected the email.
     pub async fn send(
         &self,
         url: Option<&str>,
         api_key: Option<&str>,
         bearer_token: Option<&str>,
-    ) -> Result<bool, Error> {
+    ) -> Result<EmailResponse, Error> {
         let url = match url {
             Some(url) => {
                 if url.is_empty() {
@@ -645,20 +646,20 @@ impl Email {
             Err(e) => return Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
         };
 
-        if !status.is_success() {
+        if !status.is_success() || !body.success {
             return Err(anyhow!("Failed to send email: {}", body.errors.join(": ")));
         }
 
-        Ok(body.success)
+        Ok(body)
     }
 }
 
-/// Represents the response from the Mailtrap API.
+/// Represents the response from the Mailtrap API to a single email.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct EmailResponse {
     /// Indicates if the operation was successful.
     pub success: bool,
-    /// IDs of the sent messages (present on success).
+    /// IDs of the sent messages, one per recipient (to, cc and bcc), present on success.
     #[serde(default)]
     pub message_ids: Vec<String>,
     /// Error messages (present on failure).

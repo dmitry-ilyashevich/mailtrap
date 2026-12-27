@@ -29,7 +29,7 @@
 //!         .text("This is a test email sent from Rust using the Mailtrap API.")
 //!         .category("test");
 //!
-//!     // send returns a Result<bool, Error>
+//!     // send returns a Result<EmailResponse, Error>, with one message ID per recipient
 //!     let res = email.send(
 //!         None, // Use default API URL
 //!         Some("YOUR_API_TOKEN"),
@@ -37,13 +37,7 @@
 //!     ).await;
 //!
 //!     match res {
-//!         Ok(success) => {
-//!             if success {
-//!                 println!("Email sent successfully!");
-//!             } else {
-//!                 println!("Failed to send email.");
-//!             }
-//!         }
+//!         Ok(response) => println!("Email sent: {:?}", response.message_ids),
 //!         Err(e) => eprintln!("Error: {}", e),
 //!     }
 //! }
