@@ -1,13 +1,13 @@
 //! This module contains the data structures and methods for creating and sending emails
 //! using the Mailtrap API.
 
+use crate::http::client::{Client, endpoint, request_error};
 use anyhow::{Error, Result, anyhow};
-use reqwest::{Method, Url};
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
-
-const DEFAULT_URL: &str = "https://send.api.mailtrap.io/";
 
 /// Represents an email address with an optional name.
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq)]
@@ -575,11 +575,14 @@ impl Email {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL will be used.
-    /// * `api_key` - Optional API Token for authentication.
-    /// * `bearer_token` - Optional Bearer Token for authentication.
+    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL will be used. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `api_key` - Optional API token, sent in the `Api-Token` header.
+    /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///
-    /// One of `api_key` or `bearer_token` must be provided.
+    /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
+    ///
+    /// Builds a [`Client`] for this call, sharing one connection pool with the other
+    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::send`](crate::Client::send).
     ///
     /// # Returns
     ///
@@ -591,39 +594,12 @@ impl Email {
         api_key: Option<&str>,
         bearer_token: Option<&str>,
     ) -> Result<EmailResponse, Error> {
-        let url = match url {
-            Some(url) => {
-                if url.is_empty() {
-                    return Err(anyhow!("URL is empty"));
-                }
+        let client = Client::from_args(url, None, api_key, bearer_token)?;
+        client.send(self).await
+    }
 
-                let url = match Url::parse(url) {
-                    Ok(url) => url,
-                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
-                };
-                url
-            }
-            None => {
-                let url = match Url::parse(DEFAULT_URL) {
-                    Ok(url) => url,
-                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
-                };
-                url
-            }
-        };
-
-        if api_key.is_none() && bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
-        }
-
-        if api_key.is_some_and(|key| key.is_empty()) {
-            return Err(anyhow!("API key is empty"));
-        }
-
-        if bearer_token.is_some_and(|token| token.is_empty()) {
-            return Err(anyhow!("Bearer token is empty"));
-        }
-
+    /// Checks the email against the API's rules before it's sent.
+    fn validate(&self) -> Result<(), Error> {
         check_recipients(&self.to, &self.cc, &self.bcc).map_err(|e| anyhow!("{}", e))?;
 
         if self.from.email.is_empty() {
@@ -645,41 +621,107 @@ impl Email {
 
         check_attachments(&self.attachments).map_err(|e| anyhow!("{}", e))?;
 
-        let client = crate::http::client::http_client()?;
-        let mut request = client.request(Method::POST, format!("{}api/send", url));
+        Ok(())
+    }
+}
 
-        if api_key.is_some() {
-            request = request.header("Api-Token", api_key.unwrap());
-        }
+impl Client {
+    /// Sends an email to `api/send` on the client's send URL.
+    ///
+    /// # Returns
+    ///
+    /// Returns the API's [`EmailResponse`], with one message ID per recipient in
+    /// `message_ids`, or an `Error` if validation failed, the request failed or timed
+    /// out, or the API rejected the email.
+    pub async fn send(&self, email: &Email) -> Result<EmailResponse, Error> {
+        email.validate()?;
 
-        if bearer_token.is_some() {
-            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
-        }
-
-        let response = match request.json(&self).send().await {
-            Ok(response) => response,
-            Err(e) => return Err(anyhow!("Failed to send email: {}", e)),
-        };
-
-        let status = response.status();
-        let text = response
-            .text()
+        let url = endpoint(&self.send_url, &["api", "send"])?;
+        let response = self
+            .request(Method::POST, url)
+            .json(email)
+            .send()
             .await
-            .map_err(|e| anyhow!("Failed to read response: {}", e))?;
+            .map_err(|e| request_error("Failed to send email", e))?;
 
-        let body: EmailResponse = match serde_json::from_str(&text) {
-            Ok(body) => body,
-            Err(_) if !status.is_success() => {
-                return Err(anyhow!("Failed to send email: {} {}", status, text));
-            }
-            Err(e) => return Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
-        };
+        let (status, body): (_, EmailResponse) =
+            read_response(response, "Failed to send email").await?;
 
         if !status.is_success() || !body.success {
             return Err(anyhow!("Failed to send email: {}", body.errors.join(": ")));
         }
 
         Ok(body)
+    }
+
+    /// Sends a batch to `api/batch` on the client's send URL (use the bulk URL, such as
+    /// `https://bulk.api.mailtrap.io/`, for the bulk stream).
+    ///
+    /// # Returns
+    ///
+    /// Returns the API's [`BatchEmailResponse`] when the batch was accepted, or an `Error`
+    /// if validation failed, the request failed or timed out, or the API rejected the
+    /// whole batch.
+    ///
+    /// An accepted batch can still contain failed messages: the API answers HTTP 200 and
+    /// reports each message's result in `responses`, in the order of `requests`. Check
+    /// [`BatchEmailResponse::all_sent`] or [`BatchEmailResponse::failures`]. Don't retry the
+    /// whole batch on a partial failure: the other messages were already sent.
+    ///
+    /// The API accepts at most 500 requests and a 50 MB payload, attachments included
+    /// (base64 makes them about a third larger). A larger batch is rejected before it's sent.
+    pub async fn send_batch(&self, batch: &BatchEmail) -> Result<BatchEmailResponse, Error> {
+        batch.validate()?;
+
+        // Serialize once, so the size can be checked before anything is uploaded.
+        let body = serde_json::to_vec(batch)
+            .map_err(|e| anyhow!("Failed to serialize batch email: {}", e))?;
+        if body.len() > MAX_BATCH_BYTES {
+            return Err(anyhow!(
+                "Batch payload is {} bytes, more than the 50 MB limit",
+                body.len()
+            ));
+        }
+
+        let url = endpoint(&self.send_url, &["api", "batch"])?;
+        let response = self
+            .request(Method::POST, url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| request_error("Failed to send batch email", e))?;
+
+        let (status, body): (_, BatchEmailResponse) =
+            read_response(response, "Failed to send batch email").await?;
+
+        if !status.is_success() || !body.success {
+            return Err(anyhow!(
+                "Failed to send batch email: {}",
+                body.errors.join(": ")
+            ));
+        }
+
+        Ok(body)
+    }
+}
+
+/// Reads a send or batch response body as JSON. A body that isn't JSON is reported with
+/// the HTTP status and the raw body when the request failed (such as a 502 HTML page),
+/// and as a parse error otherwise.
+async fn read_response<T: DeserializeOwned>(
+    response: reqwest::Response,
+    context: &str,
+) -> Result<(StatusCode, T), Error> {
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| request_error(&format!("{}: failed to read response", context), e))?;
+    match serde_json::from_str(&text) {
+        Ok(body) => Ok((status, body)),
+        Err(_) if !status.is_success() => Err(anyhow!("{}: {} {}", context, status, text)),
+        Err(e) => Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
     }
 }
 
@@ -1263,11 +1305,14 @@ impl BatchEmail {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API.
-    /// * `api_key` - Optional API Token for authentication.
-    /// * `bearer_token` - Optional Bearer Token for authentication.
+    /// * `url` - Optional base URL of the Mailtrap API. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `api_key` - Optional API token, sent in the `Api-Token` header.
+    /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///
-    /// One of `api_key` or `bearer_token` must be provided.
+    /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
+    ///
+    /// Builds a [`Client`] for this call, sharing one connection pool with the other
+    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::send_batch`](crate::Client::send_batch).
     ///
     /// # Returns
     ///
@@ -1287,94 +1332,8 @@ impl BatchEmail {
         api_key: Option<&str>,
         bearer_token: Option<&str>,
     ) -> Result<BatchEmailResponse, Error> {
-        let url = match url {
-            Some(url) => {
-                if url.is_empty() {
-                    return Err(anyhow!("URL is empty"));
-                }
-
-                let url = match Url::parse(url) {
-                    Ok(url) => url,
-                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
-                };
-                url
-            }
-            None => {
-                let url = match Url::parse(DEFAULT_URL) {
-                    Ok(url) => url,
-                    Err(e) => return Err(anyhow!("Invalid URL: {}", e)),
-                };
-                url
-            }
-        };
-
-        if api_key.is_none() && bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
-        }
-
-        if api_key.is_some_and(|key| key.is_empty()) {
-            return Err(anyhow!("API key is empty"));
-        }
-
-        if bearer_token.is_some_and(|token| token.is_empty()) {
-            return Err(anyhow!("Bearer token is empty"));
-        }
-
-        self.validate()?;
-
-        let client = crate::http::client::http_client()?;
-        let mut request = client.request(Method::POST, format!("{}api/batch", url));
-
-        if api_key.is_some() {
-            request = request.header("Api-Token", api_key.unwrap());
-        }
-
-        if bearer_token.is_some() {
-            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
-        }
-
-        // Serialize once, so the size can be checked before anything is uploaded.
-        let body = serde_json::to_vec(&self)
-            .map_err(|e| anyhow!("Failed to serialize batch email: {}", e))?;
-        if body.len() > MAX_BATCH_BYTES {
-            return Err(anyhow!(
-                "Batch payload is {} bytes, more than the 50 MB limit",
-                body.len()
-            ));
-        }
-
-        let response = match request
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await
-        {
-            Ok(response) => response,
-            Err(e) => return Err(anyhow!("Failed to send batch email: {}", e)),
-        };
-
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|e| anyhow!("Failed to read response: {}", e))?;
-
-        let body: BatchEmailResponse = match serde_json::from_str(&text) {
-            Ok(body) => body,
-            Err(_) if !status.is_success() => {
-                return Err(anyhow!("Failed to send batch email: {} {}", status, text));
-            }
-            Err(e) => return Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
-        };
-
-        if !status.is_success() || !body.success {
-            return Err(anyhow!(
-                "Failed to send batch email: {}",
-                body.errors.join(": ")
-            ));
-        }
-
-        Ok(body)
+        let client = Client::from_args(url, None, api_key, bearer_token)?;
+        client.send_batch(self).await
     }
 }
 

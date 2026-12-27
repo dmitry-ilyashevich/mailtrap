@@ -260,7 +260,7 @@ async fn access_list_fails_with_empty_bad_api_url() {
     assert!(result.is_err());
     assert_eq!(
         result.unwrap_err().to_string(),
-        "Failed to parse URL: relative URL without a base"
+        "Invalid URL: relative URL without a base"
     );
 }
 

@@ -1,26 +1,12 @@
+use crate::http::client::{Client, endpoint, request_error};
 use anyhow::{Error, Result, anyhow};
 use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
 
-const DEFAULT_URL: &str = "https://mailtrap.io";
-
-/// Path for account API endpoints.
-const ACCOUNTS_URL_PATH: &str = "/api/accounts";
-
-fn default_accounts_url() -> Result<Url, Error> {
-    let url = DEFAULT_URL.trim_end_matches('/');
-    let url = format!("{}{}", url, ACCOUNTS_URL_PATH);
-    Ok(Url::parse(&url)?)
-}
-
-fn accounts_url(url: &str) -> Result<Url, Error> {
-    if url.is_empty() {
-        return Err(anyhow!("URL is empty"));
-    }
-    let url = url.trim_end_matches('/');
-    let url = format!("{}{}", url, ACCOUNTS_URL_PATH);
-    Ok(Url::parse(&url)?)
+/// Builds the accounts URL on a base URL from `base_url`.
+fn accounts_url(base: &Url) -> Result<Url, Error> {
+    endpoint(base, &["api", "accounts"])
 }
 
 /// Represents the level of access granted to an account.
@@ -160,9 +146,14 @@ impl Accounts {
     ///
     /// # Arguments
     ///
-    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL.
-    /// * `api_key` - Optional API key for authentication.
-    /// * `bearer_token` - Optional Bearer token for authentication.
+    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL. It must be a base URL, not an endpoint: see [`ClientBuilder::api_url`](crate::ClientBuilder::api_url).
+    /// * `api_key` - Optional API token, sent in the `Api-Token` header.
+    /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
+    ///
+    /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
+    ///
+    /// Builds a [`Client`] for this call, sharing one connection pool with the other
+    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::list_accounts`](crate::Client::list_accounts).
     ///
     /// # Returns
     ///
@@ -173,42 +164,25 @@ impl Accounts {
         api_key: Option<&str>,
         bearer_token: Option<&str>,
     ) -> Result<Vec<Account>, Error> {
-        if api_key.is_none() && bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
-        }
-        if api_key.is_some_and(|key| key.is_empty()) {
-            return Err(anyhow!("API key is empty"));
-        }
-        if bearer_token.is_some_and(|token| token.is_empty()) {
-            return Err(anyhow!("Bearer token is empty"));
-        }
+        let client = Client::from_args(None, api_url, api_key, bearer_token)?;
+        client.list_accounts().await
+    }
+}
 
-        let url = match api_url {
-            Some(url) => {
-                if url.is_empty() {
-                    return Err(anyhow!("URL is empty"));
-                }
-                let url = Url::parse(url).map_err(|e| anyhow!("Failed to parse URL: {}", e))?;
-                accounts_url(url.as_str())?
-            }
-            None => default_accounts_url()?,
-        };
-
-        let client = crate::http::client::http_client()?;
-        let mut request = client.request(Method::GET, url.clone());
-
-        if api_key.is_some() {
-            request = request.header("Api-Token", api_key.unwrap());
-        }
-
-        if bearer_token.is_some() {
-            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
-        }
-
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(e) => return Err(anyhow!("Failed to list accounts: {}", e)),
-        };
+impl Client {
+    /// Lists the accounts the token has access to, from `api/accounts` on the client's
+    /// API URL.
+    ///
+    /// # Returns
+    ///
+    /// Returns a `Result` containing a vector of `Account`s on success, or an `Error` on failure.
+    pub async fn list_accounts(&self) -> Result<Vec<Account>, Error> {
+        let url = accounts_url(&self.api_url)?;
+        let response = self
+            .request(Method::GET, url)
+            .send()
+            .await
+            .map_err(|e| request_error("Failed to list accounts", e))?;
 
         let status = response.status();
 
@@ -227,7 +201,7 @@ impl Accounts {
 
         match response.json::<Vec<Account>>().await {
             Ok(body) => Ok(body),
-            Err(e) => Err(anyhow!("Failed to parse response: {}", e)),
+            Err(e) => Err(request_error("Failed to parse response", e)),
         }
     }
 }
@@ -235,18 +209,17 @@ impl Accounts {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::http::client::{DEFAULT_API_URL, base_url};
 
     #[test]
     fn test_default_accounts_url() {
-        let url = default_accounts_url();
-        assert_eq!(url.is_ok(), true);
+        let url = accounts_url(&base_url(DEFAULT_API_URL).unwrap());
         assert_eq!(url.unwrap().to_string(), "https://mailtrap.io/api/accounts");
     }
 
     #[test]
     fn test_accounts_url() {
-        let url = accounts_url("https://example.com/");
-        assert_eq!(url.is_ok(), true);
+        let url = accounts_url(&base_url("https://example.com/").unwrap());
         assert_eq!(url.unwrap().to_string(), "https://example.com/api/accounts");
     }
 }

@@ -1,59 +1,15 @@
+use crate::http::client::{Client, endpoint, request_error};
 use anyhow::{Error, Result, anyhow};
 use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
 
-/// Default base URL for the Mailtrap API.
-const DEFAULT_URL: &str = "https://mailtrap.io";
-
-/// Path for account access API endpoints.
-const ACCESS_URL_PATH: &str = "/api/accounts";
-
-/// Helper function to construct the access URL with the default base URL.
+/// Builds the access list URL on a base URL from `base_url`, after checking the account
+/// ID and the filters.
 ///
 /// # Arguments
 ///
-/// * `account_id` - The ID of the account.
-/// * `domain_ids` - Optional list of domain IDs to filter by.
-/// * `inbox_ids` - Optional list of inbox IDs to filter by.
-/// * `project_ids` - Optional list of project IDs to filter by.
-///
-/// # Returns
-///
-/// Returns a `Result` containing a `Url` on success, or an `Error` on failure.
-fn default_access_url_with_params(
-    account_id: &str,
-    domain_ids: Option<Vec<&str>>,
-    inbox_ids: Option<Vec<&str>>,
-    project_ids: Option<Vec<&str>>,
-) -> Result<Url, Error> {
-    if account_id.is_empty() {
-        return Err(anyhow!("Account ID is empty"));
-    }
-    let url = DEFAULT_URL.trim_end_matches('/');
-    let url = format!("{}{}/{}/account_access", url, ACCESS_URL_PATH, account_id);
-    let mut url = Url::parse(&url)?;
-    let mut params = Vec::<String>::new();
-    if let Some(domain_ids) = domain_ids {
-        params.push(format!("domain_ids=[{}]", domain_ids.join(",")));
-    }
-    if let Some(inbox_ids) = inbox_ids {
-        params.push(format!("inbox_ids=[{}]", inbox_ids.join(",")));
-    }
-    if let Some(project_ids) = project_ids {
-        params.push(format!("project_ids=[{}]", project_ids.join(",")));
-    }
-    if !params.is_empty() {
-        url.set_query(Some(&params.join("&")));
-    }
-    Ok(url)
-}
-
-/// Helper function to construct the access URL with a custom base URL.
-///
-/// # Arguments
-///
-/// * `url` - The base URL of the API. A value of `None` will use the default base URL.
+/// * `base` - The base URL of the API, such as `https://mailtrap.io/`.
 /// * `account_id` - The ID of the account.
 /// * `domain_ids` - Optional list of domain IDs to filter by.
 /// * `inbox_ids` - Optional list of inbox IDs to filter by.
@@ -63,21 +19,20 @@ fn default_access_url_with_params(
 ///
 /// Returns a `Result` containing a `Url` on success, or an `Error` on failure.
 fn access_url_with_params(
-    url: &str,
+    base: &Url,
     account_id: &str,
     domain_ids: Option<Vec<&str>>,
     inbox_ids: Option<Vec<&str>>,
     project_ids: Option<Vec<&str>>,
 ) -> Result<Url, Error> {
-    if url.is_empty() {
-        return Err(anyhow!("URL is empty"));
-    }
     if account_id.is_empty() {
         return Err(anyhow!("Account ID is empty"));
     }
-    let url = url.trim_end_matches('/');
-    let url = format!("{}{}/{}/account_access", url, ACCESS_URL_PATH, account_id);
-    let mut url = Url::parse(&url)?;
+    check_ids(&domain_ids, "Domain IDs are empty")?;
+    check_ids(&inbox_ids, "Inbox IDs are empty")?;
+    check_ids(&project_ids, "Project IDs are empty")?;
+
+    let mut url = endpoint(base, &["api", "accounts", account_id, "account_access"])?;
     let mut params = Vec::<String>::new();
     if let Some(domain_ids) = domain_ids {
         params.push(format!("domain_ids=[{}]", domain_ids.join(",")));
@@ -94,39 +49,11 @@ fn access_url_with_params(
     Ok(url)
 }
 
-/// Helper function to construct the remove access URL with the default base URL.
+/// Builds the remove access URL on a base URL from `base_url`, after checking the IDs.
 ///
 /// # Arguments
 ///
-/// * `account_id` - The ID of the account.
-/// * `account_access_id` - The ID of the account access.
-///
-/// # Returns
-///
-/// Returns a `Result` containing a `Url` on success, or an `Error` on failure.
-fn default_remove_access_url_with_params(
-    account_id: &str,
-    account_access_id: &str,
-) -> Result<Url, Error> {
-    if account_id.is_empty() {
-        return Err(anyhow!("Account ID is empty"));
-    }
-    if account_access_id.is_empty() {
-        return Err(anyhow!("Account access ID is empty"));
-    }
-    let url = DEFAULT_URL.trim_end_matches('/');
-    let url = format!(
-        "{}{}/{}/account_accesses/{}",
-        url, ACCESS_URL_PATH, account_id, account_access_id
-    );
-    Ok(Url::parse(&url)?)
-}
-
-/// Helper function to construct the remove access URL with a custom base URL.
-///
-/// # Arguments
-///
-/// * `url` - The base URL of the API. A value of `None` will use the default base URL.
+/// * `base` - The base URL of the API, such as `https://mailtrap.io/`.
 /// * `account_id` - The ID of the account.
 /// * `account_access_id` - The ID of the account access.
 ///
@@ -134,25 +61,37 @@ fn default_remove_access_url_with_params(
 ///
 /// Returns a `Result` containing a `Url` on success, or an `Error` on failure.
 fn remove_access_url_with_params(
-    url: &str,
+    base: &Url,
     account_id: &str,
     account_access_id: &str,
 ) -> Result<Url, Error> {
-    if url.is_empty() {
-        return Err(anyhow!("URL is empty"));
-    }
     if account_id.is_empty() {
         return Err(anyhow!("Account ID is empty"));
     }
     if account_access_id.is_empty() {
         return Err(anyhow!("Account access ID is empty"));
     }
-    let url = url.trim_end_matches('/');
-    let url = format!(
-        "{}{}/{}/account_accesses/{}",
-        url, ACCESS_URL_PATH, account_id, account_access_id
-    );
-    Ok(Url::parse(&url)?)
+    endpoint(
+        base,
+        &[
+            "api",
+            "accounts",
+            account_id,
+            "account_accesses",
+            account_access_id,
+        ],
+    )
+}
+
+/// Rejects a filter that is given but empty, or that contains an empty ID.
+fn check_ids(ids: &Option<Vec<&str>>, message: &str) -> Result<(), Error> {
+    if ids
+        .as_ref()
+        .is_some_and(|ids| ids.is_empty() || ids.iter().any(|id| id.is_empty()))
+    {
+        return Err(anyhow!("{}", message));
+    }
+    Ok(())
 }
 
 /// Represents the type of entity that has access.
@@ -455,13 +394,18 @@ impl Access {
     ///
     /// # Arguments
     ///
-    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL.
-    /// * `api_key` - Optional API key for authentication.
-    /// * `bearer_token` - Optional Bearer token for authentication.
+    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL. It must be a base URL, not an endpoint: see [`ClientBuilder::api_url`](crate::ClientBuilder::api_url).
+    /// * `api_key` - Optional API token, sent in the `Api-Token` header.
+    /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     /// * `account_id` - The ID of the account to list access for.
     /// * `domain_ids` - Optional list of domain IDs to filter by.
     /// * `inbox_ids` - Optional list of inbox IDs to filter by.
     /// * `project_ids` - Optional list of project IDs to filter by.
+    ///
+    /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
+    ///
+    /// Builds a [`Client`] for this call, sharing one connection pool with the other
+    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::list_accesses`](crate::Client::list_accesses).
     ///
     /// # Returns
     ///
@@ -476,83 +420,76 @@ impl Access {
         inbox_ids: Option<Vec<&str>>,
         project_ids: Option<Vec<&str>>,
     ) -> Result<Vec<AccessRecord>, Error> {
-        if api_key.is_none() && bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
-        }
-        if api_key.is_some_and(|key| key.is_empty()) {
-            return Err(anyhow!("API key is empty"));
-        }
-        if bearer_token.is_some_and(|token| token.is_empty()) {
-            return Err(anyhow!("Bearer token is empty"));
-        }
+        let client = Client::from_args(None, api_url, api_key, bearer_token)?;
+        client
+            .list_accesses(account_id, domain_ids, inbox_ids, project_ids)
+            .await
+    }
 
-        if account_id.is_empty() {
-            return Err(anyhow!("Account ID is empty"));
-        }
+    /// Removes an access record for a given account.
+    ///
+    /// # Arguments
+    ///
+    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL. It must be a base URL, not an endpoint: see [`ClientBuilder::api_url`](crate::ClientBuilder::api_url).
+    /// * `api_key` - Optional API token, sent in the `Api-Token` header.
+    /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
+    /// * `account_id` - The ID of the account to remove access for.
+    /// * `account_access_id` - The ID of the account access to remove.
+    ///
+    /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
+    ///
+    /// Builds a [`Client`] for this call, sharing one connection pool with the other
+    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::remove_access`](crate::Client::remove_access).
+    ///
+    /// # Returns
+    ///
+    /// Returns a `Result` containing a `AccessRemoveResponse` on success, or an `Error` on failure.
+    pub async fn remove(
+        &self,
+        api_url: Option<&str>,
+        api_key: Option<&str>,
+        bearer_token: Option<&str>,
+        account_id: &str,
+        account_access_id: &str,
+    ) -> Result<AccessRemoveResponse, Error> {
+        let client = Client::from_args(None, api_url, api_key, bearer_token)?;
+        client.remove_access(account_id, account_access_id).await
+    }
+}
 
-        if domain_ids.clone().is_some() {
-            if domain_ids.clone().unwrap().is_empty() {
-                return Err(anyhow!("Domain IDs are empty"));
-            }
-            for id in domain_ids.clone().unwrap() {
-                if id.is_empty() {
-                    return Err(anyhow!("Domain IDs are empty"));
-                }
-            }
-        }
-        if inbox_ids.clone().is_some() {
-            if inbox_ids.clone().unwrap().is_empty() {
-                return Err(anyhow!("Inbox IDs are empty"));
-            }
-            for id in inbox_ids.clone().unwrap() {
-                if id.is_empty() {
-                    return Err(anyhow!("Inbox IDs are empty"));
-                }
-            }
-        }
-        if project_ids.clone().is_some() {
-            if project_ids.clone().unwrap().is_empty() {
-                return Err(anyhow!("Project IDs are empty"));
-            }
-            for id in project_ids.clone().unwrap() {
-                if id.is_empty() {
-                    return Err(anyhow!("Project IDs are empty"));
-                }
-            }
-        }
+impl Client {
+    /// Lists access records for an account, from the client's API URL.
+    ///
+    /// # Arguments
+    ///
+    /// * `account_id` - The ID of the account to list access for.
+    /// * `domain_ids` - Optional list of domain IDs to filter by.
+    /// * `inbox_ids` - Optional list of inbox IDs to filter by.
+    /// * `project_ids` - Optional list of project IDs to filter by.
+    ///
+    /// # Returns
+    ///
+    /// Returns a `Result` containing a vector of `AccessRecord`s on success, or an `Error` on failure.
+    pub async fn list_accesses(
+        &self,
+        account_id: &str,
+        domain_ids: Option<Vec<&str>>,
+        inbox_ids: Option<Vec<&str>>,
+        project_ids: Option<Vec<&str>>,
+    ) -> Result<Vec<AccessRecord>, Error> {
+        let url = access_url_with_params(
+            &self.api_url,
+            account_id,
+            domain_ids,
+            inbox_ids,
+            project_ids,
+        )?;
 
-        let url = match api_url {
-            Some(url) => {
-                if url.is_empty() {
-                    return Err(anyhow!("URL is empty"));
-                }
-                let url = Url::parse(url).map_err(|e| anyhow!("Failed to parse URL: {}", e))?;
-                access_url_with_params(
-                    url.as_str(),
-                    account_id,
-                    domain_ids,
-                    inbox_ids,
-                    project_ids,
-                )?
-            }
-            None => default_access_url_with_params(account_id, domain_ids, inbox_ids, project_ids)?,
-        };
-
-        let client = crate::http::client::http_client()?;
-        let mut request = client.request(Method::GET, url.clone());
-
-        if api_key.is_some() {
-            request = request.header("Api-Token", api_key.unwrap());
-        }
-
-        if bearer_token.is_some() {
-            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
-        }
-
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(e) => return Err(anyhow!("Failed to get access list: {}", e)),
-        };
+        let response = self
+            .request(Method::GET, url)
+            .send()
+            .await
+            .map_err(|e| request_error("Failed to get access list", e))?;
 
         let status = response.status();
 
@@ -581,73 +518,32 @@ impl Access {
 
         match response.json::<Vec<AccessRecord>>().await {
             Ok(body) => Ok(body),
-            Err(e) => Err(anyhow!("Failed to parse response: {}", e)),
+            Err(e) => Err(request_error("Failed to parse response", e)),
         }
     }
 
-    /// Removes an access record for a given account.
+    /// Removes an access record from an account, through the client's API URL.
     ///
     /// # Arguments
     ///
-    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL.
-    /// * `api_key` - Optional API key for authentication.
-    /// * `bearer_token` - Optional Bearer token for authentication.
     /// * `account_id` - The ID of the account to remove access for.
     /// * `account_access_id` - The ID of the account access to remove.
     ///
     /// # Returns
     ///
     /// Returns a `Result` containing a `AccessRemoveResponse` on success, or an `Error` on failure.
-    pub async fn remove(
+    pub async fn remove_access(
         &self,
-        api_url: Option<&str>,
-        api_key: Option<&str>,
-        bearer_token: Option<&str>,
         account_id: &str,
         account_access_id: &str,
     ) -> Result<AccessRemoveResponse, Error> {
-        if api_key.is_none() && bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
-        }
-        if api_key.is_some_and(|key| key.is_empty()) {
-            return Err(anyhow!("API key is empty"));
-        }
-        if bearer_token.is_some_and(|token| token.is_empty()) {
-            return Err(anyhow!("Bearer token is empty"));
-        }
-        if account_id.is_empty() {
-            return Err(anyhow!("Account ID is empty"));
-        }
-        if account_access_id.is_empty() {
-            return Err(anyhow!("Account access ID is empty"));
-        }
+        let url = remove_access_url_with_params(&self.api_url, account_id, account_access_id)?;
 
-        let url = match api_url {
-            Some(url) => {
-                if url.is_empty() {
-                    return Err(anyhow!("URL is empty"));
-                }
-                let url = Url::parse(url).map_err(|e| anyhow!("Failed to parse URL: {}", e))?;
-                remove_access_url_with_params(url.as_str(), account_id, account_access_id)?
-            }
-            None => default_remove_access_url_with_params(account_id, account_access_id)?,
-        };
-
-        let client = crate::http::client::http_client()?;
-        let mut request = client.request(Method::DELETE, url.clone());
-
-        if api_key.is_some() {
-            request = request.header("Api-Token", api_key.unwrap());
-        }
-
-        if bearer_token.is_some() {
-            request = request.header("Authorization", format!("Bearer {}", bearer_token.unwrap()));
-        }
-
-        let response = match request.send().await {
-            Ok(response) => response,
-            Err(e) => return Err(anyhow!("Failed to remove access: {}", e)),
-        };
+        let response = self
+            .request(Method::DELETE, url)
+            .send()
+            .await
+            .map_err(|e| request_error("Failed to remove access", e))?;
 
         let status = response.status();
 
@@ -682,7 +578,7 @@ impl Access {
         }
         match response.json::<AccessRemoveResponse>().await {
             Ok(body) => Ok(body),
-            Err(e) => Err(anyhow!("Failed to parse response: {}", e)),
+            Err(e) => Err(request_error("Failed to parse response", e)),
         }
     }
 }
@@ -690,46 +586,37 @@ impl Access {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::http::client::{DEFAULT_API_URL, base_url};
+
+    fn default_base() -> Url {
+        base_url(DEFAULT_API_URL).unwrap()
+    }
 
     #[test]
-    fn test_default_access_url_fails_with_empty_account_id() {
-        let url = default_access_url_with_params("", None, None, None);
-        assert_eq!(url.is_err(), true);
+    fn test_access_url_fails_with_empty_account_id() {
+        let url = access_url_with_params(&default_base(), "", None, None, None);
         assert_eq!(url.unwrap_err().to_string(), "Account ID is empty");
     }
 
     #[test]
-    fn test_default_access_url_with_params() {
-        let url = default_access_url_with_params(
-            "1234567890",
-            Some(vec!["1234567890"]),
-            Some(vec!["1234567890"]),
-            Some(vec!["1234567890"]),
-        );
-        assert_eq!(url.is_ok(), true);
-        assert_eq!(
-            url.unwrap().to_string(),
-            "https://mailtrap.io/api/accounts/1234567890/account_access?domain_ids=[1234567890]&inbox_ids=[1234567890]&project_ids=[1234567890]"
-        );
-    }
-
-    #[test]
-    fn test_access_url_fails_with_empty_url() {
-        let url = access_url_with_params("", "1234567890", None, None, None);
-        assert_eq!(url.is_err(), true);
-        assert_eq!(url.unwrap_err().to_string(), "URL is empty");
+    fn test_access_url_fails_with_empty_filter() {
+        let url = access_url_with_params(&default_base(), "1", Some(vec![]), None, None);
+        assert_eq!(url.unwrap_err().to_string(), "Domain IDs are empty");
+        let url = access_url_with_params(&default_base(), "1", None, Some(vec![""]), None);
+        assert_eq!(url.unwrap_err().to_string(), "Inbox IDs are empty");
+        let url = access_url_with_params(&default_base(), "1", None, None, Some(vec![]));
+        assert_eq!(url.unwrap_err().to_string(), "Project IDs are empty");
     }
 
     #[test]
     fn test_access_url_with_params() {
         let url = access_url_with_params(
-            "https://mailtrap.io/",
+            &default_base(),
             "1234567890",
             Some(vec!["1234567890"]),
             Some(vec!["1234567890"]),
             Some(vec!["1234567890"]),
         );
-        assert_eq!(url.is_ok(), true);
         assert_eq!(
             url.unwrap().to_string(),
             "https://mailtrap.io/api/accounts/1234567890/account_access?domain_ids=[1234567890]&inbox_ids=[1234567890]&project_ids=[1234567890]"
@@ -737,23 +624,45 @@ mod test {
     }
 
     #[test]
-    fn test_default_remove_access_url_fails_with_empty_account_id() {
-        let url = default_remove_access_url_with_params("", "1234567890");
-        assert_eq!(url.is_err(), true);
+    fn test_access_url_keeps_path_prefix() {
+        let base = base_url("https://proxy.example.com/mailtrap").unwrap();
+        let url = access_url_with_params(&base, "42", None, None, None);
+        assert_eq!(
+            url.unwrap().to_string(),
+            "https://proxy.example.com/mailtrap/api/accounts/42/account_access"
+        );
+    }
+
+    #[test]
+    fn test_access_url_encodes_account_id() {
+        // An ID can't add a query or climb out of its segment.
+        let url = access_url_with_params(&default_base(), "42?x=1", None, None, None);
+        assert_eq!(
+            url.unwrap().to_string(),
+            "https://mailtrap.io/api/accounts/42%3Fx=1/account_access"
+        );
+        let url = access_url_with_params(&default_base(), "../../x", None, None, None);
+        assert_eq!(
+            url.unwrap().to_string(),
+            "https://mailtrap.io/api/accounts/..%2F..%2Fx/account_access"
+        );
+    }
+
+    #[test]
+    fn test_remove_access_url_fails_with_empty_account_id() {
+        let url = remove_access_url_with_params(&default_base(), "", "1234567890");
         assert_eq!(url.unwrap_err().to_string(), "Account ID is empty");
     }
 
     #[test]
-    fn test_default_remove_access_url_fails_with_empty_account_access_id() {
-        let url = default_remove_access_url_with_params("1234567890", "");
-        assert_eq!(url.is_err(), true);
+    fn test_remove_access_url_fails_with_empty_account_access_id() {
+        let url = remove_access_url_with_params(&default_base(), "1234567890", "");
         assert_eq!(url.unwrap_err().to_string(), "Account access ID is empty");
     }
 
     #[test]
-    fn test_default_remove_access_url_with_params() {
-        let url = default_remove_access_url_with_params("1234567890", "1234567890");
-        assert_eq!(url.is_ok(), true);
+    fn test_remove_access_url_succeeds() {
+        let url = remove_access_url_with_params(&default_base(), "1234567890", "1234567890");
         assert_eq!(
             url.unwrap().to_string(),
             "https://mailtrap.io/api/accounts/1234567890/account_accesses/1234567890"
@@ -761,33 +670,11 @@ mod test {
     }
 
     #[test]
-    fn test_remove_access_url_fails_with_empty_url() {
-        let url = remove_access_url_with_params("", "1234567890", "1234567890");
-        assert_eq!(url.is_err(), true);
-        assert_eq!(url.unwrap_err().to_string(), "URL is empty");
-    }
-
-    #[test]
-    fn test_remove_access_url_fails_with_empty_account_id() {
-        let url = remove_access_url_with_params("https://mailtrap.io/", "", "1234567890");
-        assert_eq!(url.is_err(), true);
-        assert_eq!(url.unwrap_err().to_string(), "Account ID is empty");
-    }
-
-    #[test]
-    fn test_remove_access_url_fails_with_empty_account_access_id() {
-        let url = remove_access_url_with_params("https://mailtrap.io/", "1234567890", "");
-        assert_eq!(url.is_err(), true);
-        assert_eq!(url.unwrap_err().to_string(), "Account access ID is empty");
-    }
-
-    #[test]
-    fn test_remove_access_url_succeeds() {
-        let url = remove_access_url_with_params("https://mailtrap.io/", "1234567890", "1234567890");
-        assert_eq!(url.is_ok(), true);
+    fn test_remove_access_url_encodes_ids() {
+        let url = remove_access_url_with_params(&default_base(), "42", "7#frag");
         assert_eq!(
             url.unwrap().to_string(),
-            "https://mailtrap.io/api/accounts/1234567890/account_accesses/1234567890"
+            "https://mailtrap.io/api/accounts/42/account_accesses/7%23frag"
         );
     }
 }

@@ -13,13 +13,17 @@ mailtrap = "0.3.1"
 
 ## Usage
 
-Here's a simple example of how to send an email:
+Here's a simple example of how to send an email. Create a `Client` once and reuse it: it holds the connection pool, your API token and the settings.
 
 ```rust,no_run
-use mailtrap::Email;
+use mailtrap::{Client, Email};
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Uses https://send.api.mailtrap.io/ for sending. For accounts hosted in the
+    // EU region, use Client::builder().send_url("https://send.api.eu.mailtrap.io/").
+    let client = Client::new("YOUR_API_TOKEN")?;
+
     let email = Email::new()
         .from("sender@example.com")
         .to("recipient@example.com")
@@ -28,21 +32,58 @@ async fn main() {
         .category("test");
 
     // send returns a Result<EmailResponse, Error>, with one message ID per recipient
-    // You need to provide the API endpoint and your API token.
-    // The API endpoint is usually "https://send.api.mailtrap.io/" for production.
-    // For accounts hosted in the EU region, use "https://send.api.eu.mailtrap.io/".
-    let res = email.send(
-        None,
-        Some("YOUR_API_TOKEN"),
-        None
-    ).await;
-
-    match res {
+    match client.send(&email).await {
         Ok(response) => println!("Email sent: {:?}", response.message_ids),
         Err(e) => eprintln!("Error: {}", e),
     }
+    Ok(())
 }
 ```
+
+The per-call functions, such as `email.send(url, api_key, bearer_token)`, still work and are used in the examples below. They have no timeout or proxy setting (the proxy comes from the environment, read on the first call), and they share one connection pool.
+
+## Client: Timeout, Proxy and Base URLs
+
+`Client::builder()` sets everything up front, and `build()` checks it and returns an error instead of panicking:
+
+```rust,no_run
+use mailtrap::{Client, Email};
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let client = Client::builder()
+        .api_key("YOUR_API_TOKEN")        // or .bearer_token("YOUR_API_TOKEN")
+        .send_url("https://send.api.eu.mailtrap.io/")
+        .timeout(Duration::from_secs(30))  // the whole request
+        .connect_timeout(Duration::from_secs(10))
+        .proxy("http://user:password@proxy.example.com:3128")
+        .user_agent("my-app/1.2 (https://example.com)")
+        .build()?;
+
+    let email = Email::new()
+        .from("sender@example.com")
+        .to("recipient@example.com")
+        .subject("Hello")
+        .text("Sent through a shared client.");
+
+    let response = client.send(&email).await?;
+    println!("{:?}", response.message_ids);
+
+    // The same client sends batches and calls the general API:
+    // client.send_batch(&batch), client.list_accounts(),
+    // client.list_accesses(account_id, None, None, None),
+    // client.remove_access(account_id, access_id).
+    Ok(())
+}
+```
+
+- **Credentials:** `api_key` sends the API token in the `Api-Token` header, and `bearer_token` sends the same token as `Authorization: Bearer <token>`; Mailtrap accepts either. Set exactly one: setting both fails `build()` with `Set an API key or a bearer token, not both`, and so do the per-call functions given both.
+- **Timeout:** none by default. A request that takes longer than `timeout` fails with `Failed to send email: request timed out` (or the matching message for the call).
+- **Proxy:** `proxy` sends HTTP and HTTPS requests through the given proxy, and `no_proxy` turns proxies off. Without either, the `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables are used. An empty or invalid proxy URL fails `build()`.
+- **Base URLs:** `send_url` (default `https://send.api.mailtrap.io/`) is used for sending, and `api_url` (default `https://mailtrap.io/`) for accounts and access. Use `https://bulk.api.mailtrap.io/` as the send URL for the bulk stream, and the `eu` hosts for the EU region. Give the base URL, not an endpoint: the path, such as `api/send`, is joined onto it, and a path prefix such as `https://proxy.example.com/mailtrap` is kept, with or without a trailing slash. A full endpoint (a path ending in `api`, or containing `api/send`, `api/batch` or `api/accounts`, such as `https://bulk.api.mailtrap.io/api/send`), a query or a fragment is rejected; a gateway prefix such as `https://gateway.example.com/api/mailtrap/` is fine. Path segments built from IDs, such as an account ID, are percent-encoded. Credentials are trimmed (so a trailing newline from a file or an environment variable is fine) and sent as sensitive headers. The per-call functions follow the same rules.
+- **Your own reqwest client:** `http_client(reqwest::Client)` uses it for everything else reqwest supports. The User-Agent and credentials are still added to each request, but set the timeout and proxy on your reqwest client: combining them with `http_client` fails `build()`.
+- **Cloning:** a `Client` is cheap to clone, and clones share the connection pool.
 
 ## Advanced Usage
 
@@ -189,7 +230,7 @@ Every request this crate makes sends `mailtrap-rust/<version> (https://github.co
 mailtrap::set_user_agent("my-app/1.2 (https://example.com)").expect("valid User-Agent");
 ```
 
-The value applies to every request made after the call, from any thread. An empty value, or one that isn't a valid HTTP header value, is rejected and the current value is kept. `mailtrap::user_agent()` returns the value in use.
+The value applies to every request made after the call, from any thread. An empty value, or one that isn't a valid HTTP header value, is rejected and the current value is kept. `mailtrap::user_agent()` returns the value in use. A `Client` built with `.user_agent(...)` sends its own value instead.
 
 ## Account Access
 
@@ -291,7 +332,8 @@ async fn main() {
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
 - **Templates**: Send single or batch emails from Mailtrap templates, with template and custom variables.
 - **Categories**: Tag your emails with categories for analytics.
-- **User-Agent**: Sent on every request, as Mailtrap asks, and configurable with `set_user_agent`.
+- **Shared Client**: One `Client` with a connection pool, credentials, base URLs, timeout and proxy settings.
+- **User-Agent**: Sent on every request, as Mailtrap asks, and configurable with `set_user_agent` or `ClientBuilder::user_agent`.
 - **Account Management**: List all accounts available to the authenticated user.
 - **Access Control**: Manage and inspect account access permissions.
 
