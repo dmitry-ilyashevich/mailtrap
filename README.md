@@ -1,6 +1,6 @@
 # Mailtrap
 
-An unofficial Rust library for interacting with the [Mailtrap](https://mailtrap.io) API. This library allows you to create and send emails programmatically using Mailtrap's sending API.
+An unofficial Rust library for interacting with the [Mailtrap](https://mailtrap.io) API. It lets you create and send emails programmatically, manage accounts, and handle access permissions.
 
 ## Installation
 
@@ -9,6 +9,7 @@ Add this to your `Cargo.toml`:
 ```toml
 [dependencies]
 mailtrap = "0.3.1"
+tokio = { version = "1", features = ["full"] }
 ```
 
 ## Usage
@@ -269,6 +270,7 @@ Every request this crate makes sends `mailtrap-rust/<version> (https://github.co
 
 ```rust
 mailtrap::set_user_agent("my-app/1.2 (https://example.com)").expect("valid User-Agent");
+assert_eq!(mailtrap::user_agent(), "my-app/1.2 (https://example.com)");
 ```
 
 The value applies to every request made after the call, from any thread. An empty value, or one that isn't a valid HTTP header value, is rejected and the current value is kept. `mailtrap::user_agent()` returns the value in use. A `Client` built with `.user_agent(...)` sends its own value instead.
@@ -381,4 +383,4 @@ async fn main() {
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](https://github.com/m3talsmith/mailtrap/blob/main/LICENSE) file for details.
