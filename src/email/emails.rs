@@ -1,9 +1,9 @@
 //! This module contains the data structures and methods for creating and sending emails
 //! using the Mailtrap API.
 
-use crate::http::client::{Client, endpoint, request_error};
-use anyhow::{Error, Result, anyhow};
-use reqwest::{Method, StatusCode};
+use crate::error::errors::{Error, Result, invalid};
+use crate::http::client::{Client, RawResponse, endpoint, read_response};
+use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ impl Address {
     pub fn from_string(address: String) -> Result<Self, Error> {
         let address = address.trim();
         if address.is_empty() {
-            return Err(anyhow!("Empty address"));
+            return Err(invalid!("Empty address"));
         }
         if address.contains('<') {
             let parts = address.splitn(2, '<').collect::<Vec<&str>>();
@@ -130,7 +130,7 @@ impl ContentType {
             {
                 Ok(Self::Other(t.to_string()))
             }
-            _ => Err(anyhow!("Invalid content type: {}", content_type)),
+            _ => Err(invalid!("Invalid content type: {}", content_type)),
         }
     }
 
@@ -191,7 +191,7 @@ impl Disposition {
         match disposition {
             "attachment" => Ok(Self::Attachment),
             "inline" => Ok(Self::Inline),
-            _ => Err(anyhow!("Invalid disposition: {}", disposition)),
+            _ => Err(invalid!("Invalid disposition: {}", disposition)),
         }
     }
 
@@ -305,14 +305,14 @@ impl Header {
     /// Creates a `Header` from a string in "Key: Value" format.
     pub fn from_string(header: String) -> Result<Self, Error> {
         if header.is_empty() {
-            return Err(anyhow!("Empty header"));
+            return Err(invalid!("Empty header"));
         }
         if !header.contains(':') {
-            return Err(anyhow!("Invalid header: {}", header));
+            return Err(invalid!("Invalid header: {}", header));
         }
         let parts = header.splitn(2, ':').collect::<Vec<&str>>();
         if parts.len() == 1 {
-            return Err(anyhow!("Invalid header: {}", header));
+            return Err(invalid!("Invalid header: {}", header));
         }
         let key = parts[0].trim().to_string();
         let value = parts[1].trim().to_string();
@@ -600,14 +600,14 @@ impl Email {
 
     /// Checks the email against the API's rules before it's sent.
     fn validate(&self) -> Result<(), Error> {
-        check_recipients(&self.to, &self.cc, &self.bcc).map_err(|e| anyhow!("{}", e))?;
+        check_recipients(&self.to, &self.cc, &self.bcc).map_err(|e| invalid!("{}", e))?;
 
         if self.from.email.is_empty() {
-            return Err(anyhow!("From email is empty"));
+            return Err(invalid!("From email is empty"));
         }
 
         if self.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-            return Err(anyhow!("Reply-to email is empty"));
+            return Err(invalid!("Reply-to email is empty"));
         }
 
         check_content(
@@ -617,9 +617,9 @@ impl Email {
             &self.html,
             &self.category,
         )
-        .map_err(|e| anyhow!("{}", e))?;
+        .map_err(|e| invalid!("{}", e))?;
 
-        check_attachments(&self.attachments).map_err(|e| anyhow!("{}", e))?;
+        check_attachments(&self.attachments).map_err(|e| invalid!("{}", e))?;
 
         Ok(())
     }
@@ -642,16 +642,12 @@ impl Client {
             .json(email)
             .send()
             .await
-            .map_err(|e| request_error("Failed to send email", e))?;
+            .map_err(|e| Error::request("Failed to send email", e))?;
 
-        let (status, body): (_, EmailResponse) =
-            read_response(response, "Failed to send email").await?;
-
-        if !status.is_success() || !body.success {
-            return Err(anyhow!("Failed to send email: {}", body.errors.join(": ")));
-        }
-
-        Ok(body)
+        let raw = read_response(response, "Failed to send email").await?;
+        send_result(raw, "Failed to send email", |body: &EmailResponse| {
+            (body.success, body.errors.clone())
+        })
     }
 
     /// Sends a batch to `api/batch` on the client's send URL (use the bulk URL, such as
@@ -675,9 +671,9 @@ impl Client {
 
         // Serialize once, so the size can be checked before anything is uploaded.
         let body = serde_json::to_vec(batch)
-            .map_err(|e| anyhow!("Failed to serialize batch email: {}", e))?;
+            .map_err(|e| invalid!("Failed to serialize batch email: {}", e))?;
         if body.len() > MAX_BATCH_BYTES {
-            return Err(anyhow!(
+            return Err(invalid!(
                 "Batch payload is {} bytes, more than the 50 MB limit",
                 body.len()
             ));
@@ -690,38 +686,36 @@ impl Client {
             .body(body)
             .send()
             .await
-            .map_err(|e| request_error("Failed to send batch email", e))?;
+            .map_err(|e| Error::request("Failed to send batch email", e))?;
 
-        let (status, body): (_, BatchEmailResponse) =
-            read_response(response, "Failed to send batch email").await?;
-
-        if !status.is_success() || !body.success {
-            return Err(anyhow!(
-                "Failed to send batch email: {}",
-                body.errors.join(": ")
-            ));
-        }
-
-        Ok(body)
+        let raw = read_response(response, "Failed to send batch email").await?;
+        send_result(
+            raw,
+            "Failed to send batch email",
+            |body: &BatchEmailResponse| (body.success, body.errors.clone()),
+        )
     }
 }
 
-/// Reads a send or batch response body as JSON. A body that isn't JSON is reported with
-/// the HTTP status and the raw body when the request failed (such as a 502 HTML page),
-/// and as a parse error otherwise.
-async fn read_response<T: DeserializeOwned>(
-    response: reqwest::Response,
+/// Turns a send or batch response into its body, or an [`Error::Api`] when the status
+/// is a failure or the body says `"success": false`. A failure body that isn't JSON
+/// (such as a 502 HTML page) is reported with the status and the raw body.
+fn send_result<T: DeserializeOwned>(
+    raw: RawResponse,
     context: &str,
-) -> Result<(StatusCode, T), Error> {
-    let status = response.status();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| request_error(&format!("{}: failed to read response", context), e))?;
-    match serde_json::from_str(&text) {
-        Ok(body) => Ok((status, body)),
-        Err(_) if !status.is_success() => Err(anyhow!("{}: {} {}", context, status, text)),
-        Err(e) => Err(anyhow!("Failed to parse response: {} (body: {})", e, text)),
+    outcome: impl FnOnce(&T) -> (bool, Vec<String>),
+) -> Result<T> {
+    match raw.json::<T>() {
+        Ok(body) => {
+            let (success, errors) = outcome(&body);
+            if raw.status.is_success() && success {
+                Ok(body)
+            } else {
+                Err(raw.api_error(context, errors))
+            }
+        }
+        Err(_) if !raw.status.is_success() => Err(raw.api_error(context, Vec::new())),
+        Err(e) => Err(e),
     }
 }
 
@@ -1262,28 +1256,28 @@ impl BatchEmail {
         let base = &self.base;
 
         if self.requests.is_empty() {
-            return Err(anyhow!("Requests are empty"));
+            return Err(invalid!("Requests are empty"));
         }
         if self.requests.len() > MAX_BATCH_REQUESTS {
-            return Err(anyhow!(
+            return Err(invalid!(
                 "A batch can have at most {} requests",
                 MAX_BATCH_REQUESTS
             ));
         }
         if base.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-            return Err(anyhow!("Base: Reply-to email is empty"));
+            return Err(invalid!("Base: Reply-to email is empty"));
         }
-        check_attachments(&base.attachments).map_err(|e| anyhow!("Base: {}", e))?;
+        check_attachments(&base.attachments).map_err(|e| invalid!("Base: {}", e))?;
 
         for (i, r) in self.requests.iter().enumerate() {
             let from = r.from.as_ref().or(base.from.as_ref());
             if from.is_none_or(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request {}: From email is empty", i));
+                return Err(invalid!("Request {}: From email is empty", i));
             }
-            check_recipients(&r.to, &r.cc, &r.bcc).map_err(|e| anyhow!("Request {}: {}", i, e))?;
+            check_recipients(&r.to, &r.cc, &r.bcc).map_err(|e| invalid!("Request {}: {}", i, e))?;
 
             if r.reply_to.as_ref().is_some_and(|a| a.email.is_empty()) {
-                return Err(anyhow!("Request {}: Reply-to email is empty", i));
+                return Err(invalid!("Request {}: Reply-to email is empty", i));
             }
 
             let template = own_or_base(&r.template_uuid, &base.template_uuid);
@@ -1293,9 +1287,9 @@ impl BatchEmail {
             let category = own_or_base(&r.category, &base.category);
 
             check_content(template, subject, text, html, category)
-                .map_err(|e| anyhow!("Request {}: {}", i, e))?;
+                .map_err(|e| invalid!("Request {}: {}", i, e))?;
 
-            check_attachments(&r.attachments).map_err(|e| anyhow!("Request {}: {}", i, e))?;
+            check_attachments(&r.attachments).map_err(|e| invalid!("Request {}: {}", i, e))?;
         }
 
         Ok(())

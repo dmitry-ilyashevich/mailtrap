@@ -1,5 +1,5 @@
-use crate::http::client::{Client, endpoint, request_error};
-use anyhow::{Error, Result, anyhow};
+use crate::error::errors::{Error, Result, invalid};
+use crate::http::client::{Client, endpoint, read_response};
 use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
@@ -31,7 +31,7 @@ impl AccountAccessLevel {
             1000 => Ok(Self::AccountOwner),
             100 => Ok(Self::Admin),
             10 => Ok(Self::Viewer),
-            _ => Err(anyhow!("Invalid access level: {}", access_level)),
+            _ => Err(invalid!("Invalid access level: {}", access_level)),
         }
     }
 
@@ -60,13 +60,19 @@ impl AccountAccessLevel {
 
     /// Creates a new `AccountAccessLevel` from a string representation of the integer value.
     pub fn from_string(access_level: String) -> Result<Self, Error> {
-        let access_level = access_level.parse::<i64>()?;
+        let access_level = access_level
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| invalid!("Invalid access level: {}", access_level))?;
         Self::new(access_level)
     }
 
     /// Creates a new `AccountAccessLevel` from a string slice representation of the integer value.
     pub fn from_str(access_level: &str) -> Result<Self, Error> {
-        let access_level = access_level.parse::<i64>()?;
+        let access_level = access_level
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| invalid!("Invalid access level: {}", access_level))?;
         Self::new(access_level)
     }
 }
@@ -182,27 +188,23 @@ impl Client {
             .request(Method::GET, url)
             .send()
             .await
-            .map_err(|e| request_error("Failed to list accounts", e))?;
+            .map_err(|e| Error::request("Failed to list accounts", e))?;
 
-        let status = response.status();
+        const CONTEXT: &str = "Failed to list accounts";
+        let raw = read_response(response, CONTEXT).await?;
 
-        if !status.is_success() {
-            match status.as_u16() {
-                401 => {
-                    let body = match response.json::<AccountErrorResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!("Failed to list accounts: {}", body.error));
-                }
-                _ => return Err(anyhow!("Failed to list accounts: {}", status)),
-            }
+        if !raw.status.is_success() {
+            let errors = match raw.status.as_u16() {
+                401 => raw
+                    .json::<AccountErrorResponse>()
+                    .map(|body| vec![body.error])
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            return Err(raw.api_error(CONTEXT, errors));
         }
 
-        match response.json::<Vec<Account>>().await {
-            Ok(body) => Ok(body),
-            Err(e) => Err(request_error("Failed to parse response", e)),
-        }
+        raw.json()
     }
 }
 

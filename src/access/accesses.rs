@@ -1,5 +1,5 @@
-use crate::http::client::{Client, endpoint, request_error};
-use anyhow::{Error, Result, anyhow};
+use crate::error::errors::{Error, Result, invalid};
+use crate::http::client::{Client, RawResponse, endpoint, read_response};
 use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use std::fmt::{self, Display};
@@ -26,7 +26,7 @@ fn access_url_with_params(
     project_ids: Option<Vec<&str>>,
 ) -> Result<Url, Error> {
     if account_id.is_empty() {
-        return Err(anyhow!("Account ID is empty"));
+        return Err(invalid!("Account ID is empty"));
     }
     check_ids(&domain_ids, "Domain IDs are empty")?;
     check_ids(&inbox_ids, "Inbox IDs are empty")?;
@@ -66,10 +66,10 @@ fn remove_access_url_with_params(
     account_access_id: &str,
 ) -> Result<Url, Error> {
     if account_id.is_empty() {
-        return Err(anyhow!("Account ID is empty"));
+        return Err(invalid!("Account ID is empty"));
     }
     if account_access_id.is_empty() {
-        return Err(anyhow!("Account access ID is empty"));
+        return Err(invalid!("Account access ID is empty"));
     }
     endpoint(
         base,
@@ -89,7 +89,7 @@ fn check_ids(ids: &Option<Vec<&str>>, message: &str) -> Result<(), Error> {
         .as_ref()
         .is_some_and(|ids| ids.is_empty() || ids.iter().any(|id| id.is_empty()))
     {
-        return Err(anyhow!("{}", message));
+        return Err(invalid!("{}", message));
     }
     Ok(())
 }
@@ -116,7 +116,7 @@ impl AccessSpecifierType {
             "user" => Ok(Self::User),
             "invite" => Ok(Self::Invite),
             "api_token" => Ok(Self::ApiToken),
-            _ => Err(anyhow!("Invalid specifier type: {}", specifier_type)),
+            _ => Err(invalid!("Invalid specifier type: {}", specifier_type)),
         }
     }
 
@@ -191,7 +191,7 @@ impl AccessResourceType {
             "inbox" => Ok(Self::Inbox),
             "sending_domain" => Ok(Self::SendingDomain),
             "email_campaign_permission_scope" => Ok(Self::EmailCampaignPermissionScope),
-            _ => Err(anyhow!("Invalid resource type: {}", resource_type)),
+            _ => Err(invalid!("Invalid resource type: {}", resource_type)),
         }
     }
 
@@ -252,7 +252,7 @@ impl AccessResourceAccessLevel {
             50 => Ok(Self::ViewerPlus),
             10 => Ok(Self::Viewer),
             1 => Ok(Self::Indeterminate),
-            _ => Err(anyhow!("Invalid access level: {}", access_level)),
+            _ => Err(invalid!("Invalid access level: {}", access_level)),
         }
     }
 
@@ -285,13 +285,19 @@ impl AccessResourceAccessLevel {
 
     /// Creates a new `AccessResourceAccessLevel` from a string representation of the integer value.
     pub fn from_string(access_level: String) -> Result<Self, Error> {
-        let access_level = access_level.parse::<i64>()?;
+        let access_level = access_level
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| invalid!("Invalid access level: {}", access_level))?;
         Self::new(access_level)
     }
 
     /// Creates a new `AccessResourceAccessLevel` from a string slice representation of the integer value.
     pub fn from_str(access_level: &str) -> Result<Self, Error> {
-        let access_level = access_level.parse::<i64>()?;
+        let access_level = access_level
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| invalid!("Invalid access level: {}", access_level))?;
         Self::new(access_level)
     }
 }
@@ -489,37 +495,17 @@ impl Client {
             .request(Method::GET, url)
             .send()
             .await
-            .map_err(|e| request_error("Failed to get access list", e))?;
+            .map_err(|e| Error::request("Failed to get access list", e))?;
 
-        let status = response.status();
+        const CONTEXT: &str = "Failed to get access list";
+        let raw = read_response(response, CONTEXT).await?;
 
-        if !status.is_success() {
-            match status.as_u16() {
-                401 => {
-                    let body = match response.json::<AccessErrorResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!("Failed to get access list: {}", body.error));
-                }
-                403 => {
-                    let body = match response.json::<AccessErrorsResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!(
-                        "Failed to get access list: {}",
-                        body.errors.join(": ")
-                    ));
-                }
-                _ => return Err(anyhow!("Failed to get access list: {}", status)),
-            }
+        if !raw.status.is_success() {
+            let errors = api_errors(&raw, &[401]);
+            return Err(raw.api_error(CONTEXT, errors));
         }
 
-        match response.json::<Vec<AccessRecord>>().await {
-            Ok(body) => Ok(body),
-            Err(e) => Err(request_error("Failed to parse response", e)),
-        }
+        raw.json()
     }
 
     /// Removes an access record from an account, through the client's API URL.
@@ -543,43 +529,36 @@ impl Client {
             .request(Method::DELETE, url)
             .send()
             .await
-            .map_err(|e| request_error("Failed to remove access", e))?;
+            .map_err(|e| Error::request("Failed to remove access", e))?;
 
-        let status = response.status();
+        const CONTEXT: &str = "Failed to remove access";
+        let raw = read_response(response, CONTEXT).await?;
 
-        if !status.is_success() {
-            match status.as_u16() {
-                401 => {
-                    let body = match response.json::<AccessErrorResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!("Failed to remove access: {}", body.error));
-                }
-                403 => {
-                    let body = match response.json::<AccessErrorsResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!(
-                        "Failed to remove access: {}",
-                        body.errors.join(": ")
-                    ));
-                }
-                404 => {
-                    let body = match response.json::<AccessErrorResponse>().await {
-                        Ok(body) => body,
-                        Err(e) => return Err(anyhow!("Failed to parse response: {}", e)),
-                    };
-                    return Err(anyhow!("Failed to remove access: {}", body.error));
-                }
-                _ => return Err(anyhow!("Failed to remove access: {}", status)),
-            }
+        if !raw.status.is_success() {
+            let errors = api_errors(&raw, &[401, 404]);
+            return Err(raw.api_error(CONTEXT, errors));
         }
-        match response.json::<AccessRemoveResponse>().await {
-            Ok(body) => Ok(body),
-            Err(e) => Err(request_error("Failed to parse response", e)),
-        }
+
+        raw.json()
+    }
+}
+
+/// The API's errors from a failed account-access response: `{"error": "..."}` for the
+/// statuses in `single`, `{"errors": [...]}` for a 403. Empty when the body doesn't
+/// match, so the error shows the status and the raw body instead.
+fn api_errors(raw: &RawResponse, single: &[u16]) -> Vec<String> {
+    let status = raw.status.as_u16();
+
+    if single.contains(&status) {
+        raw.json::<AccessErrorResponse>()
+            .map(|body| vec![body.error])
+            .unwrap_or_default()
+    } else if status == 403 {
+        raw.json::<AccessErrorsResponse>()
+            .map(|body| body.errors)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     }
 }
 

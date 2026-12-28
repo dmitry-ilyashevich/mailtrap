@@ -85,6 +85,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Your own reqwest client:** `http_client(reqwest::Client)` uses it for everything else reqwest supports. The User-Agent and credentials are still added to each request, but set the timeout and proxy on your reqwest client: combining them with `http_client` fails `build()`.
 - **Cloning:** a `Client` is cheap to clone, and clones share the connection pool.
 
+## Errors
+
+Every call returns `mailtrap::Error`, so you can tell a rejected token, a rate limit or a timeout apart without matching on text:
+
+```rust,no_run
+use mailtrap::{Client, Email, Error};
+
+#[tokio::main]
+async fn main() {
+    let client = Client::new("YOUR_API_TOKEN").expect("valid client settings");
+    let email = Email::new()
+        .from("sender@example.com")
+        .to("recipient@example.com")
+        .subject("Hello")
+        .text("Hello from Rust.");
+
+    match client.send(&email).await {
+        Ok(response) => println!("Sent: {:?}", response.message_ids),
+        Err(Error::Api { status, errors, .. }) if status.as_u16() == 401 => {
+            eprintln!("Check the API token: {}", errors.join(", "))
+        }
+        Err(e) if e.status().is_some_and(|s| s.as_u16() == 429) => {
+            eprintln!("Rate limited, retry after {:?}", e.retry_after())
+        }
+        Err(e) if e.is_timeout() => eprintln!("Timed out: {}", e),
+        Err(Error::Invalid(message)) => eprintln!("Fix the email: {}", message),
+        Err(e) => eprintln!("Error: {}", e),
+    }
+}
+```
+
+- **`Error::Invalid`:** the data given to a call was rejected before anything was sent, such as an empty address, a field over its limit, or an empty account ID.
+- **`Error::Config`:** a client setting was rejected: a base URL, a missing or invalid token, both tokens, a User-Agent, a timeout or a proxy URL.
+- **`Error::Timeout`** and **`Error::Http`:** the request failed or timed out before a response came back, or while reading it. The reqwest error is the `source()`.
+- **`Error::Api`:** the API answered with a failure: an HTTP error status (401, 403, 404, 422, 429, 5xx), or a 200 with `"success": false`. It has the `status`, the API's `errors`, the raw `body` (such as an HTML page from a proxy) and `retry_after` from the `Retry-After` header, in seconds.
+- **`Error::Parse`:** a successful response wasn't the expected JSON; it has the raw `body`.
+- **Helpers:** `status()`, `errors()`, `retry_after()` and `is_timeout()`, so common checks don't need a `match`.
+- **Messages:** `to_string()` gives the same messages as before, such as `Failed to send email: request timed out`.
+- **Matching:** variants and fields may be added later, so a `match` needs a `_` arm, and struct variants need `..`.
+- **Compatibility:** `Error` implements `std::error::Error` and is `Send + Sync`, so `?` into `Box<dyn std::error::Error>` or `anyhow::Error` works. `mailtrap::Result<T>` is `Result<T, mailtrap::Error>`.
+
 ## Advanced Usage
 
 You can also send emails with HTML content, attachments, and custom headers.
@@ -332,6 +373,7 @@ async fn main() {
 - **Batch Sending**: Send emails to multiple recipients in a single API call.
 - **Templates**: Send single or batch emails from Mailtrap templates, with template and custom variables.
 - **Categories**: Tag your emails with categories for analytics.
+- **Typed Errors**: `mailtrap::Error` tells validation, client settings, timeouts, network failures and API rejections apart, with the HTTP status, the API's errors and `Retry-After`.
 - **Shared Client**: One `Client` with a connection pool, credentials, base URLs, timeout and proxy settings.
 - **User-Agent**: Sent on every request, as Mailtrap asks, and configurable with `set_user_agent` or `ClientBuilder::user_agent`.
 - **Account Management**: List all accounts available to the authenticated user.

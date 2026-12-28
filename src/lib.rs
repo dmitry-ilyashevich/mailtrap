@@ -109,6 +109,52 @@
 //! - **Your own reqwest client:** [`ClientBuilder::http_client`]. The User-Agent and
 //!   credentials are still added to each request.
 //!
+//! ### Errors
+//!
+//! Every call returns [`Error`], so you can tell a rejected token, a rate limit or a
+//! timeout apart without matching on text:
+//!
+//! ```rust,no_run
+//! use mailtrap::{Client, Email, Error};
+//!
+//! #[tokio::main]
+//! async fn main() {
+//!     let client = Client::new("YOUR_API_TOKEN").expect("valid client settings");
+//!     let email = Email::new()
+//!         .from("sender@example.com")
+//!         .to("recipient@example.com")
+//!         .subject("Hello")
+//!         .text("Hello from Rust.");
+//!
+//!     match client.send(&email).await {
+//!         Ok(response) => println!("Sent: {:?}", response.message_ids),
+//!         Err(Error::Api { status, errors, .. }) if status.as_u16() == 401 => {
+//!             eprintln!("Check the API token: {}", errors.join(", "))
+//!         }
+//!         Err(e) if e.status().is_some_and(|s| s.as_u16() == 429) => {
+//!             eprintln!("Rate limited, retry after {:?}", e.retry_after())
+//!         }
+//!         Err(e) if e.is_timeout() => eprintln!("Timed out: {}", e),
+//!         Err(Error::Invalid(message)) => eprintln!("Fix the email: {}", message),
+//!         Err(e) => eprintln!("Error: {}", e),
+//!     }
+//! }
+//! ```
+//!
+//! - [`Error::Invalid`]: the data given to a call was rejected before anything was sent.
+//! - [`Error::Config`]: a client setting was rejected.
+//! - [`Error::Timeout`] and [`Error::Http`]: the request failed or timed out before a
+//!   response came back, or while reading it.
+//! - [`Error::Api`]: the API answered with a failure (an HTTP error status, or
+//!   `"success": false`), with the status, the API's errors, the raw body and
+//!   `Retry-After`.
+//! - [`Error::Parse`]: a successful response wasn't the expected JSON.
+//!
+//! [`Error::status`], [`Error::errors`], [`Error::retry_after`] and [`Error::is_timeout`]
+//! cover the common checks. Variants and fields may be added, so a `match` needs a `_`
+//! arm. `Error` is `Send + Sync`, so `?` into `Box<dyn std::error::Error>` or
+//! `anyhow::Error` works.
+//!
 //! ### Advanced Email (Attachments, HTML, Headers)
 //!
 //! ```rust,no_run
@@ -314,3 +360,6 @@ pub use accounts::*;
 
 pub mod http;
 pub use http::*;
+
+pub mod error;
+pub use error::*;

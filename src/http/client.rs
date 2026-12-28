@@ -13,7 +13,7 @@
 //! Every request this crate makes sends [`DEFAULT_USER_AGENT`], unless you set your own
 //! with [`set_user_agent`] or [`ClientBuilder::user_agent`].
 
-use anyhow::{Error, anyhow};
+use crate::error::errors::{Error, Result, config, retry_after};
 use reqwest::header::{
     AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, USER_AGENT as USER_AGENT_HEADER,
 };
@@ -61,7 +61,7 @@ static USER_AGENT: RwLock<HeaderValue> = RwLock::new(HeaderValue::from_static(DE
 /// mailtrap::set_user_agent("my-app/1.2 (https://example.com)").expect("valid User-Agent");
 /// assert_eq!(mailtrap::user_agent(), "my-app/1.2 (https://example.com)");
 /// ```
-pub fn set_user_agent(user_agent: &str) -> Result<(), Error> {
+pub fn set_user_agent(user_agent: &str) -> Result<()> {
     let user_agent = check_user_agent(user_agent)?;
     *USER_AGENT.write().unwrap_or_else(|e| e.into_inner()) = user_agent;
     Ok(())
@@ -69,12 +69,12 @@ pub fn set_user_agent(user_agent: &str) -> Result<(), Error> {
 
 /// Trims a `User-Agent` and turns it into a header value, rejecting an empty one or an
 /// invalid one.
-fn check_user_agent(user_agent: &str) -> Result<HeaderValue, Error> {
+fn check_user_agent(user_agent: &str) -> Result<HeaderValue> {
     let user_agent = user_agent.trim();
     if user_agent.is_empty() {
-        return Err(anyhow!("User-Agent is empty"));
+        return Err(config!("User-Agent is empty"));
     }
-    HeaderValue::from_str(user_agent).map_err(|e| anyhow!("Invalid User-Agent: {}", e))
+    HeaderValue::from_str(user_agent).map_err(|e| config!("Invalid User-Agent: {}", e))
 }
 
 /// The global `User-Agent` header value.
@@ -96,26 +96,26 @@ pub fn user_agent() -> String {
 /// A full endpoint, such as `https://bulk.api.mailtrap.io/api/send`, is rejected: joining
 /// `api/batch` onto it would call the wrong endpoint. A prefix that merely contains an
 /// `api` segment, such as `https://gateway.example.com/api/mailtrap/`, is allowed.
-pub(crate) fn base_url(url: &str) -> Result<Url, Error> {
+pub(crate) fn base_url(url: &str) -> Result<Url> {
     let url = url.trim();
     if url.is_empty() {
-        return Err(anyhow!("URL is empty"));
+        return Err(config!("URL is empty"));
     }
-    let mut parsed = Url::parse(url).map_err(|e| anyhow!("Invalid URL: {}", e))?;
+    let mut parsed = Url::parse(url).map_err(|e| config!("Invalid URL: {}", e))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err(anyhow!(
+        return Err(config!(
             "Invalid URL: {} must start with http:// or https://",
             url
         ));
     }
     if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err(anyhow!(
+        return Err(config!(
             "Invalid URL: {} must not have a query or fragment",
             url
         ));
     }
     if is_endpoint_path(&parsed) {
-        return Err(anyhow!(
+        return Err(config!(
             "Invalid URL: {} must be a base URL, such as https://send.api.mailtrap.io/, without the /api/... endpoint path",
             url
         ));
@@ -151,10 +151,10 @@ fn is_endpoint_path(url: &Url) -> bool {
 /// Appends path segments, such as `["api", "accounts", account_id]`, to a base URL from
 /// [`base_url`]. Each segment is percent-encoded, so an ID with `/`, `?` or `#` stays a
 /// single segment instead of changing the path or adding a query.
-pub(crate) fn endpoint(base: &Url, segments: &[&str]) -> Result<Url, Error> {
+pub(crate) fn endpoint(base: &Url, segments: &[&str]) -> Result<Url> {
     let mut url = base.clone();
     url.path_segments_mut()
-        .map_err(|_| anyhow!("Invalid URL: {} can't be a base URL", base))?
+        .map_err(|_| config!("Invalid URL: {} can't be a base URL", base))?
         .pop_if_empty()
         .extend(segments);
     Ok(url)
@@ -212,7 +212,7 @@ impl fmt::Debug for Client {
 impl Client {
     /// Creates a client that authenticates with an API token (sent as `Api-Token`) and
     /// uses the default URLs, no timeout, and the proxy from the environment, if any.
-    pub fn new(api_key: &str) -> Result<Self, Error> {
+    pub fn new(api_key: &str) -> Result<Self> {
         Self::builder().api_key(api_key).build()
     }
 
@@ -239,7 +239,7 @@ impl Client {
         api_url: Option<&str>,
         api_key: Option<&str>,
         bearer_token: Option<&str>,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self> {
         let mut builder = Self::builder().http_client(default_http_client()?);
         if let Some(url) = send_url {
             builder = builder.send_url(url);
@@ -269,7 +269,7 @@ impl Client {
 /// The `reqwest::Client` shared by the per-call functions, built on first use. It reads
 /// the proxy from the environment then, so a later change to `HTTPS_PROXY` and the like
 /// doesn't reach it; use a [`Client`] to set the proxy yourself.
-fn default_http_client() -> Result<reqwest::Client, Error> {
+fn default_http_client() -> Result<reqwest::Client> {
     static DEFAULT_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = DEFAULT_HTTP_CLIENT.get() {
         return Ok(client.clone());
@@ -277,17 +277,55 @@ fn default_http_client() -> Result<reqwest::Client, Error> {
     // Built outside `get_or_init` so a failure is returned instead of cached.
     let client = reqwest::Client::builder()
         .build()
-        .map_err(|e| anyhow!("Failed to build HTTP client: {}", e))?;
+        .map_err(|e| config!("Failed to build HTTP client: {}", e))?;
     Ok(DEFAULT_HTTP_CLIENT.get_or_init(|| client).clone())
 }
 
-/// Turns a reqwest error into one that starts with `context`, and says so plainly when
-/// the request timed out.
-pub(crate) fn request_error(context: &str, error: reqwest::Error) -> Error {
-    if error.is_timeout() {
-        anyhow!("{}: request timed out", context)
-    } else {
-        anyhow!("{}: {}", context, error)
+/// A response read in full: the status, the `Retry-After` header and the body text.
+pub(crate) struct RawResponse {
+    pub(crate) status: reqwest::StatusCode,
+    retry_after: Option<Duration>,
+    body: String,
+}
+
+/// Reads a response in full. A failure while reading, such as a timeout, is reported as
+/// `<context>: failed to read response: ...`.
+pub(crate) async fn read_response(
+    response: reqwest::Response,
+    context: &str,
+) -> Result<RawResponse> {
+    let status = response.status();
+    let retry_after = retry_after(response.headers());
+    let body = response
+        .text()
+        .await
+        .map_err(|e| Error::request(format!("{}: failed to read response", context), e))?;
+    Ok(RawResponse {
+        status,
+        retry_after,
+        body,
+    })
+}
+
+impl RawResponse {
+    /// Parses the body as JSON, or returns [`Error::Parse`] with the raw body.
+    pub(crate) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        serde_json::from_str(&self.body).map_err(|source| Error::Parse {
+            source,
+            body: self.body.clone(),
+        })
+    }
+
+    /// An [`Error::Api`] for this response, with the API's `errors` (empty when the body
+    /// had none, so the message shows the status and the raw body instead).
+    pub(crate) fn api_error(self, context: &str, errors: Vec<String>) -> Error {
+        Error::Api {
+            context: context.to_string(),
+            status: self.status,
+            errors,
+            body: self.body,
+            retry_after: self.retry_after,
+        }
     }
 }
 
@@ -440,34 +478,34 @@ impl ClientBuilder {
     }
 
     /// Checks the settings and builds the [`Client`].
-    pub fn build(self) -> Result<Client, Error> {
+    pub fn build(self) -> Result<Client> {
         let send_url = base_url(self.send_url.as_deref().unwrap_or(DEFAULT_SEND_URL))?;
         let api_url = base_url(self.api_url.as_deref().unwrap_or(DEFAULT_API_URL))?;
 
         if self.api_key.is_none() && self.bearer_token.is_none() {
-            return Err(anyhow!("API key or bearer token is required"));
+            return Err(config!("API key or bearer token is required"));
         }
         // Both carry the same API token, and Mailtrap doesn't say which header wins when
         // both are sent, so two different tokens would fail or pass unpredictably.
         if self.api_key.is_some() && self.bearer_token.is_some() {
-            return Err(anyhow!("Set an API key or a bearer token, not both"));
+            return Err(config!("Set an API key or a bearer token, not both"));
         }
         // Credentials are trimmed: one read from a file, `pass` or an environment
         // variable often ends in a newline.
         let mut auth_headers = HeaderMap::new();
         if let Some(key) = self.api_key.as_deref().map(str::trim) {
             if key.is_empty() {
-                return Err(anyhow!("API key is empty"));
+                return Err(config!("API key is empty"));
             }
-            let value = sensitive_header(key).map_err(|e| anyhow!("Invalid API key: {}", e))?;
+            let value = sensitive_header(key).map_err(|e| config!("Invalid API key: {}", e))?;
             auth_headers.insert(HeaderName::from_static("api-token"), value);
         }
         if let Some(token) = self.bearer_token.as_deref().map(str::trim) {
             if token.is_empty() {
-                return Err(anyhow!("Bearer token is empty"));
+                return Err(config!("Bearer token is empty"));
             }
             let value = sensitive_header(&format!("Bearer {}", token))
-                .map_err(|e| anyhow!("Invalid bearer token: {}", e))?;
+                .map_err(|e| config!("Invalid bearer token: {}", e))?;
             auth_headers.insert(AUTHORIZATION, value);
         }
 
@@ -478,10 +516,10 @@ impl ClientBuilder {
             .transpose()?;
 
         if self.timeout.is_some_and(|t| t.is_zero()) {
-            return Err(anyhow!("Timeout must be greater than zero"));
+            return Err(config!("Timeout must be greater than zero"));
         }
         if self.connect_timeout.is_some_and(|t| t.is_zero()) {
-            return Err(anyhow!("Connect timeout must be greater than zero"));
+            return Err(config!("Connect timeout must be greater than zero"));
         }
 
         let http = match self.http_client {
@@ -491,7 +529,7 @@ impl ClientBuilder {
                     || self.proxy.is_some()
                     || self.no_proxy
                 {
-                    return Err(anyhow!(
+                    return Err(config!(
                         "timeout, connect_timeout, proxy and no_proxy can't be combined with http_client: set them on your reqwest client"
                     ));
                 }
@@ -508,10 +546,10 @@ impl ClientBuilder {
                 if let Some(proxy) = &self.proxy {
                     let proxy = proxy.trim();
                     if proxy.is_empty() {
-                        return Err(anyhow!("Proxy URL is empty"));
+                        return Err(config!("Proxy URL is empty"));
                     }
                     let proxy =
-                        Proxy::all(proxy).map_err(|e| anyhow!("Invalid proxy URL: {}", e))?;
+                        Proxy::all(proxy).map_err(|e| config!("Invalid proxy URL: {}", e))?;
                     builder = builder.proxy(proxy);
                 }
                 if self.no_proxy {
@@ -519,7 +557,7 @@ impl ClientBuilder {
                 }
                 builder
                     .build()
-                    .map_err(|e| anyhow!("Failed to build HTTP client: {}", e))?
+                    .map_err(|e| config!("Failed to build HTTP client: {}", e))?
             }
         };
 
