@@ -582,7 +582,7 @@ impl Email {
     /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
     ///
     /// Builds a [`Client`] for this call, sharing one connection pool with the other
-    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::send`](crate::Client::send).
+    /// per-call functions, with the default timeouts. To change them or set a proxy, build a `Client` once and call [`Client::send`](crate::Client::send).
     ///
     /// # Returns
     ///
@@ -1306,7 +1306,7 @@ impl BatchEmail {
     /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
     ///
     /// Builds a [`Client`] for this call, sharing one connection pool with the other
-    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::send_batch`](crate::Client::send_batch).
+    /// per-call functions, with the default timeouts. To change them or set a proxy, build a `Client` once and call [`Client::send_batch`](crate::Client::send_batch).
     ///
     /// # Returns
     ///

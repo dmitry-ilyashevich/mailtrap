@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The per-call functions, such as `email.send(url, api_key, bearer_token)`, still work and are used in the examples below. They have no timeout or proxy setting (the proxy comes from the environment, read on the first call), and they share one connection pool.
+The per-call functions, such as `email.send(url, api_key, bearer_token)`, still work and are used in the examples below. They use the default timeouts and can't change them or set a proxy (the proxy comes from the environment, read on the first call), and they share one connection pool.
 
 ## Client: Timeout, Proxy and Base URLs
 
@@ -55,8 +55,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::builder()
         .api_key("YOUR_API_TOKEN")        // or .bearer_token("YOUR_API_TOKEN")
         .send_url("https://send.api.eu.mailtrap.io/")
-        .timeout(Duration::from_secs(30))  // the whole request
-        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))  // the whole request (default 60 s)
+        .connect_timeout(Duration::from_secs(5)) // default 10 s
         .proxy("http://user:password@proxy.example.com:3128")
         .user_agent("my-app/1.2 (https://example.com)")
         .build()?;
@@ -79,10 +79,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - **Credentials:** `api_key` sends the API token in the `Api-Token` header, and `bearer_token` sends the same token as `Authorization: Bearer <token>`; Mailtrap accepts either. Set exactly one: setting both fails `build()` with `Set an API key or a bearer token, not both`, and so do the per-call functions given both.
-- **Timeout:** none by default. A request that takes longer than `timeout` fails with `Failed to send email: request timed out` (or the matching message for the call).
+- **Timeout:** 60 seconds for the whole request (`DEFAULT_TIMEOUT`) and 10 seconds to connect (`DEFAULT_CONNECT_TIMEOUT`) by default, so a server that never answers can't hang a call. A request that takes longer fails with `Failed to send email: request timed out` (or the matching message for the call), an `Error::Timeout`. Change them with `timeout` and `connect_timeout`, or turn the whole-request one off with `no_timeout()`. Raise `timeout` to upload a batch near the 50 MB limit over a slow connection.
 - **Proxy:** `proxy` sends HTTP and HTTPS requests through the given proxy, and `no_proxy` turns proxies off. Without either, the `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables are used. An empty or invalid proxy URL fails `build()`.
 - **Base URLs:** `send_url` (default `https://send.api.mailtrap.io/`) is used for sending, and `api_url` (default `https://mailtrap.io/`) for accounts and access. Use `https://bulk.api.mailtrap.io/` as the send URL for the bulk stream, and the `eu` hosts for the EU region. Give the base URL, not an endpoint: the path, such as `api/send`, is joined onto it, and a path prefix such as `https://proxy.example.com/mailtrap` is kept, with or without a trailing slash. A full endpoint (a path ending in `api`, or containing `api/send`, `api/batch` or `api/accounts`, such as `https://bulk.api.mailtrap.io/api/send`), a query or a fragment is rejected; a gateway prefix such as `https://gateway.example.com/api/mailtrap/` is fine. Path segments built from IDs, such as an account ID, are percent-encoded. Credentials are trimmed (so a trailing newline from a file or an environment variable is fine) and sent as sensitive headers. The per-call functions follow the same rules.
-- **Your own reqwest client:** `http_client(reqwest::Client)` uses it for everything else reqwest supports. The User-Agent and credentials are still added to each request, but set the timeout and proxy on your reqwest client: combining them with `http_client` fails `build()`.
+- **Your own reqwest client:** `http_client(reqwest::Client)` uses it for everything else reqwest supports. The User-Agent and credentials are still added to each request, but set the timeouts and proxy on your reqwest client: the default timeouts don't apply to it, and combining `timeout`, `no_timeout`, `connect_timeout`, `proxy` or `no_proxy` with `http_client` fails `build()`.
 - **Cloning:** a `Client` is cheap to clone, and clones share the connection pool.
 
 ## Errors

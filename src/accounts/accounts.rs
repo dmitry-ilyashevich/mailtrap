@@ -159,7 +159,7 @@ impl Accounts {
     /// Exactly one of `api_key` or `bearer_token` must be provided: both is an error.
     ///
     /// Builds a [`Client`] for this call, sharing one connection pool with the other
-    /// per-call functions. To set a timeout or proxy, build a `Client` once and call [`Client::list_accounts`](crate::Client::list_accounts).
+    /// per-call functions, with the default timeouts. To change them or set a proxy, build a `Client` once and call [`Client::list_accounts`](crate::Client::list_accounts).
     ///
     /// # Returns
     ///

@@ -30,6 +30,18 @@ pub const DEFAULT_SEND_URL: &str = "https://send.api.mailtrap.io/";
 /// The default base URL for the general API: accounts and account access.
 pub const DEFAULT_API_URL: &str = "https://mailtrap.io/";
 
+/// The default timeout for a whole request, from connecting until the response body is
+/// read: 60 seconds. Change it with [`ClientBuilder::timeout`], or turn it off with
+/// [`ClientBuilder::no_timeout`].
+///
+/// It's long enough for a large batch on a normal connection; raise it to upload a batch
+/// near the 50 MB limit over a slow one.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The default timeout for connecting: 10 seconds. Change it with
+/// [`ClientBuilder::connect_timeout`].
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The `User-Agent` sent when none is set with [`set_user_agent`]:
 /// `mailtrap-rust/<version> (<repository>)`, built from `Cargo.toml`.
 ///
@@ -196,6 +208,8 @@ pub struct Client {
     user_agent: Option<HeaderValue>,
     pub(crate) send_url: Url,
     pub(crate) api_url: Url,
+    timeout: Option<Duration>,
+    connect_timeout: Option<Duration>,
 }
 
 impl fmt::Debug for Client {
@@ -205,13 +219,16 @@ impl fmt::Debug for Client {
             .field("user_agent", &self.user_agent)
             .field("send_url", &self.send_url.as_str())
             .field("api_url", &self.api_url.as_str())
+            .field("timeout", &self.timeout)
+            .field("connect_timeout", &self.connect_timeout)
             .finish_non_exhaustive()
     }
 }
 
 impl Client {
     /// Creates a client that authenticates with an API token (sent as `Api-Token`) and
-    /// uses the default URLs, no timeout, and the proxy from the environment, if any.
+    /// uses the default URLs, the default timeouts ([`DEFAULT_TIMEOUT`] and
+    /// [`DEFAULT_CONNECT_TIMEOUT`]), and the proxy from the environment, if any.
     pub fn new(api_key: &str) -> Result<Self> {
         Self::builder().api_key(api_key).build()
     }
@@ -231,9 +248,23 @@ impl Client {
         self.api_url.as_str()
     }
 
+    /// The timeout for a whole request: [`DEFAULT_TIMEOUT`] unless set, and `None` after
+    /// [`ClientBuilder::no_timeout`] or with your own
+    /// [`http_client`](ClientBuilder::http_client) (whose settings this client can't see).
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+
+    /// The timeout for connecting: [`DEFAULT_CONNECT_TIMEOUT`] unless set, and `None`
+    /// with your own [`http_client`](ClientBuilder::http_client).
+    pub fn connect_timeout(&self) -> Option<Duration> {
+        self.connect_timeout
+    }
+
     /// Builds a client from the arguments of the per-call functions, such as
-    /// [`Email::send`](crate::Email::send). They have no timeout or proxy settings, so
-    /// they all share one default `reqwest::Client`, and with it one connection pool.
+    /// [`Email::send`](crate::Email::send). They take no timeout or proxy settings, so
+    /// they all share one default `reqwest::Client`, with the default timeouts, and with
+    /// it one connection pool.
     pub(crate) fn from_args(
         send_url: Option<&str>,
         api_url: Option<&str>,
@@ -253,7 +284,11 @@ impl Client {
         if let Some(token) = bearer_token {
             builder = builder.bearer_token(token);
         }
-        builder.build()
+        let mut client = builder.build()?;
+        // `default_http_client` has the default timeouts.
+        client.timeout = Some(DEFAULT_TIMEOUT);
+        client.connect_timeout = Some(DEFAULT_CONNECT_TIMEOUT);
+        Ok(client)
     }
 
     /// Starts a request with the `User-Agent` and credentials.
@@ -276,6 +311,8 @@ fn default_http_client() -> Result<reqwest::Client> {
     }
     // Built outside `get_or_init` so a failure is returned instead of cached.
     let client = reqwest::Client::builder()
+        .timeout(DEFAULT_TIMEOUT)
+        .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
         .build()
         .map_err(|e| config!("Failed to build HTTP client: {}", e))?;
     Ok(DEFAULT_HTTP_CLIENT.get_or_init(|| client).clone())
@@ -351,6 +388,7 @@ pub struct ClientBuilder {
     send_url: Option<String>,
     api_url: Option<String>,
     timeout: Option<Duration>,
+    no_timeout: bool,
     connect_timeout: Option<Duration>,
     proxy: Option<String>,
     no_proxy: bool,
@@ -369,6 +407,7 @@ impl fmt::Debug for ClientBuilder {
             .field("send_url", &self.send_url)
             .field("api_url", &self.api_url)
             .field("timeout", &self.timeout)
+            .field("no_timeout", &self.no_timeout)
             .field("connect_timeout", &self.connect_timeout)
             .field("proxy", &self.proxy.as_ref().map(|_| "<redacted>"))
             .field("no_proxy", &self.no_proxy)
@@ -429,15 +468,27 @@ impl ClientBuilder {
     }
 
     /// Sets a timeout for each whole request, from connecting until the response body
-    /// is read. A request that takes longer fails with `request timed out`. There's no
-    /// timeout by default. It must be greater than zero.
+    /// is read, instead of [`DEFAULT_TIMEOUT`] (60 seconds). A request that takes longer
+    /// fails with `request timed out` ([`Error::Timeout`]). It
+    /// must be greater than zero. Overrides an earlier
+    /// [`no_timeout`](ClientBuilder::no_timeout).
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
+        self.no_timeout = false;
         self
     }
 
-    /// Sets a timeout for connecting only. There's none by default. It must be greater
-    /// than zero.
+    /// Turns off the whole-request timeout, so a request can take as long as it needs.
+    /// The connect timeout still applies. Overrides an earlier
+    /// [`timeout`](ClientBuilder::timeout).
+    pub fn no_timeout(mut self) -> Self {
+        self.timeout = None;
+        self.no_timeout = true;
+        self
+    }
+
+    /// Sets a timeout for connecting only, instead of [`DEFAULT_CONNECT_TIMEOUT`] (10
+    /// seconds). It must be greater than zero.
     pub fn connect_timeout(mut self, timeout: Duration) -> Self {
         self.connect_timeout = Some(timeout);
         self
@@ -467,8 +518,9 @@ impl ClientBuilder {
 
     /// Uses your own `reqwest::Client`, for settings this builder doesn't have (TLS,
     /// HTTP/2, pool size, and so on). The `User-Agent` and credentials are still added
-    /// to every request. Set the timeout and proxy on your client instead: combining it
-    /// with [`timeout`](ClientBuilder::timeout),
+    /// to every request. Set the timeouts and proxy on your client instead: the default
+    /// timeouts don't apply to it, and combining it with
+    /// [`timeout`](ClientBuilder::timeout), [`no_timeout`](ClientBuilder::no_timeout),
     /// [`connect_timeout`](ClientBuilder::connect_timeout),
     /// [`proxy`](ClientBuilder::proxy) or [`no_proxy`](ClientBuilder::no_proxy) fails
     /// `build`.
@@ -522,26 +574,30 @@ impl ClientBuilder {
             return Err(config!("Connect timeout must be greater than zero"));
         }
 
-        let http = match self.http_client {
+        let (http, timeout, connect_timeout) = match self.http_client {
             Some(client) => {
                 if self.timeout.is_some()
+                    || self.no_timeout
                     || self.connect_timeout.is_some()
                     || self.proxy.is_some()
                     || self.no_proxy
                 {
                     return Err(config!(
-                        "timeout, connect_timeout, proxy and no_proxy can't be combined with http_client: set them on your reqwest client"
+                        "timeout, no_timeout, connect_timeout, proxy and no_proxy can't be combined with http_client: set them on your reqwest client"
                     ));
                 }
-                client
+                (client, None, None)
             }
             None => {
-                let mut builder = reqwest::Client::builder();
-                if let Some(timeout) = self.timeout {
+                let timeout = if self.no_timeout {
+                    None
+                } else {
+                    Some(self.timeout.unwrap_or(DEFAULT_TIMEOUT))
+                };
+                let connect_timeout = self.connect_timeout.unwrap_or(DEFAULT_CONNECT_TIMEOUT);
+                let mut builder = reqwest::Client::builder().connect_timeout(connect_timeout);
+                if let Some(timeout) = timeout {
                     builder = builder.timeout(timeout);
-                }
-                if let Some(timeout) = self.connect_timeout {
-                    builder = builder.connect_timeout(timeout);
                 }
                 if let Some(proxy) = &self.proxy {
                     let proxy = proxy.trim();
@@ -555,9 +611,10 @@ impl ClientBuilder {
                 if self.no_proxy {
                     builder = builder.no_proxy();
                 }
-                builder
+                let http = builder
                     .build()
-                    .map_err(|e| config!("Failed to build HTTP client: {}", e))?
+                    .map_err(|e| config!("Failed to build HTTP client: {}", e))?;
+                (http, timeout, Some(connect_timeout))
             }
         };
 
@@ -567,6 +624,8 @@ impl ClientBuilder {
             user_agent,
             send_url,
             api_url,
+            timeout,
+            connect_timeout,
         })
     }
 }

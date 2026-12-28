@@ -1,8 +1,8 @@
 #[cfg(test)]
 use crate::http::client::test_lock::{lock_user_agent, lock_user_agent_blocking};
 use crate::http::client::{
-    Client, DEFAULT_API_URL, DEFAULT_SEND_URL, DEFAULT_USER_AGENT, base_url, endpoint,
-    set_user_agent, user_agent,
+    Client, DEFAULT_API_URL, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SEND_URL, DEFAULT_TIMEOUT,
+    DEFAULT_USER_AGENT, base_url, endpoint, set_user_agent, user_agent,
 };
 use crate::{Access, Accounts, BatchEmail, BatchEmailRequest, Email};
 use serde_json::json;
@@ -266,6 +266,83 @@ fn client_new_uses_default_urls() {
 
     assert_eq!(client.send_url(), DEFAULT_SEND_URL);
     assert_eq!(client.api_url(), DEFAULT_API_URL);
+}
+
+#[test]
+fn client_uses_default_timeouts() {
+    assert_eq!(DEFAULT_TIMEOUT, Duration::from_secs(60));
+    assert_eq!(DEFAULT_CONNECT_TIMEOUT, Duration::from_secs(10));
+
+    let client = Client::new("1234").unwrap();
+    assert_eq!(client.timeout(), Some(DEFAULT_TIMEOUT));
+    assert_eq!(client.connect_timeout(), Some(DEFAULT_CONNECT_TIMEOUT));
+}
+
+#[test]
+fn client_builder_overrides_and_turns_off_timeouts() {
+    let client = Client::builder()
+        .api_key("1234")
+        .timeout(Duration::from_secs(5))
+        .connect_timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    assert_eq!(client.timeout(), Some(Duration::from_secs(5)));
+    assert_eq!(client.connect_timeout(), Some(Duration::from_secs(2)));
+
+    // no_timeout turns off the whole-request timeout only.
+    let client = Client::builder()
+        .api_key("1234")
+        .no_timeout()
+        .build()
+        .unwrap();
+    assert_eq!(client.timeout(), None);
+    assert_eq!(client.connect_timeout(), Some(DEFAULT_CONNECT_TIMEOUT));
+
+    // The last of timeout and no_timeout wins.
+    let client = Client::builder()
+        .api_key("1234")
+        .timeout(Duration::from_secs(5))
+        .no_timeout()
+        .build()
+        .unwrap();
+    assert_eq!(client.timeout(), None);
+    let client = Client::builder()
+        .api_key("1234")
+        .no_timeout()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    assert_eq!(client.timeout(), Some(Duration::from_secs(5)));
+}
+
+#[test]
+fn custom_http_client_gets_no_default_timeouts() {
+    let client = Client::builder()
+        .api_key("1234")
+        .http_client(reqwest::Client::new())
+        .build()
+        .unwrap();
+    assert_eq!(client.timeout(), None);
+    assert_eq!(client.connect_timeout(), None);
+
+    let error = build_error(
+        Client::builder()
+            .api_key("1234")
+            .http_client(reqwest::Client::new())
+            .no_timeout(),
+    );
+    assert!(
+        error.contains("can't be combined with http_client"),
+        "{}",
+        error
+    );
+}
+
+#[test]
+fn per_call_clients_use_default_timeouts() {
+    let client = Client::from_args(None, None, Some("1234"), None).unwrap();
+    assert_eq!(client.timeout(), Some(DEFAULT_TIMEOUT));
+    assert_eq!(client.connect_timeout(), Some(DEFAULT_CONNECT_TIMEOUT));
 }
 
 #[test]
