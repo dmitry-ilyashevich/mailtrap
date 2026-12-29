@@ -22,10 +22,14 @@ use std::fmt;
 use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
-/// The default base URL for sending: the transactional stream. Use
-/// `https://bulk.api.mailtrap.io/` for the bulk stream, or the `eu` hosts for the EU
-/// region (`https://send.api.eu.mailtrap.io/`, `https://bulk.api.eu.mailtrap.io/`).
+/// The default base URL for sending: the transactional stream. Use the `eu` host for
+/// the EU region (`https://send.api.eu.mailtrap.io/`).
 pub const DEFAULT_SEND_URL: &str = "https://send.api.mailtrap.io/";
+
+/// The default base URL for the bulk stream, used instead of the send URL after
+/// [`ClientBuilder::bulk`]. Use the `eu` host for the EU region
+/// (`https://bulk.api.eu.mailtrap.io/`).
+pub const DEFAULT_BULK_URL: &str = "https://bulk.api.mailtrap.io/";
 
 /// The default base URL for the general API: accounts and account access.
 pub const DEFAULT_API_URL: &str = "https://mailtrap.io/";
@@ -207,6 +211,8 @@ pub struct Client {
     auth_headers: HeaderMap,
     user_agent: Option<HeaderValue>,
     pub(crate) send_url: Url,
+    bulk_url: Url,
+    bulk: bool,
     pub(crate) api_url: Url,
     timeout: Option<Duration>,
     connect_timeout: Option<Duration>,
@@ -218,6 +224,8 @@ impl fmt::Debug for Client {
             .field("credentials", &"<redacted>")
             .field("user_agent", &self.user_agent)
             .field("send_url", &self.send_url.as_str())
+            .field("bulk_url", &self.bulk_url.as_str())
+            .field("bulk", &self.bulk)
             .field("api_url", &self.api_url.as_str())
             .field("timeout", &self.timeout)
             .field("connect_timeout", &self.connect_timeout)
@@ -238,9 +246,33 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// The base URL for sending, such as `https://send.api.mailtrap.io/`.
+    /// The base URL for transactional sending, such as `https://send.api.mailtrap.io/`.
+    /// It isn't used after [`ClientBuilder::bulk`]: see [`bulk_url`](Client::bulk_url).
     pub fn send_url(&self) -> &str {
         self.send_url.as_str()
+    }
+
+    /// The base URL for the bulk stream, such as `https://bulk.api.mailtrap.io/`. It's
+    /// used only after [`ClientBuilder::bulk`].
+    pub fn bulk_url(&self) -> &str {
+        self.bulk_url.as_str()
+    }
+
+    /// Whether [`send`](Client::send) and [`send_batch`](Client::send_batch) go to the
+    /// bulk stream ([`bulk_url`](Client::bulk_url)) instead of the transactional one
+    /// ([`send_url`](Client::send_url)).
+    pub fn bulk(&self) -> bool {
+        self.bulk
+    }
+
+    /// The base URL that sending uses: the bulk URL after [`ClientBuilder::bulk`], the
+    /// send URL otherwise.
+    pub(crate) fn sending_url(&self) -> &Url {
+        if self.bulk {
+            &self.bulk_url
+        } else {
+            &self.send_url
+        }
     }
 
     /// The base URL for the general API, such as `https://mailtrap.io/`.
@@ -386,6 +418,8 @@ pub struct ClientBuilder {
     bearer_token: Option<String>,
     user_agent: Option<String>,
     send_url: Option<String>,
+    bulk_url: Option<String>,
+    bulk: bool,
     api_url: Option<String>,
     timeout: Option<Duration>,
     no_timeout: bool,
@@ -405,6 +439,8 @@ impl fmt::Debug for ClientBuilder {
             )
             .field("user_agent", &self.user_agent)
             .field("send_url", &self.send_url)
+            .field("bulk_url", &self.bulk_url)
+            .field("bulk", &self.bulk)
             .field("api_url", &self.api_url)
             .field("timeout", &self.timeout)
             .field("no_timeout", &self.no_timeout)
@@ -445,8 +481,9 @@ impl ClientBuilder {
         self
     }
 
-    /// Sets the base URL for sending (default [`DEFAULT_SEND_URL`]), such as
-    /// `https://bulk.api.mailtrap.io/` or `https://send.api.eu.mailtrap.io/`.
+    /// Sets the base URL for transactional sending (default [`DEFAULT_SEND_URL`]), such
+    /// as `https://send.api.eu.mailtrap.io/`. For the bulk stream, use
+    /// [`bulk`](ClientBuilder::bulk) and [`bulk_url`](ClientBuilder::bulk_url) instead.
     ///
     /// Give the base URL, not an endpoint: `api/send` and `api/batch` are joined onto
     /// it. A path prefix, such as `https://proxy.example.com/mailtrap`, is kept, with or
@@ -456,6 +493,27 @@ impl ClientBuilder {
     /// gateway prefix such as `https://gateway.example.com/api/mailtrap/` is fine.
     pub fn send_url(mut self, url: &str) -> Self {
         self.send_url = Some(url.to_string());
+        self
+    }
+
+    /// Sends [`Client::send`] and [`Client::send_batch`] through the bulk stream
+    /// ([`bulk_url`](ClientBuilder::bulk_url)) when `true`, or the transactional stream
+    /// ([`send_url`](ClientBuilder::send_url)) when `false`, the default. Mailtrap meant
+    /// the bulk stream for marketing and other high-volume mail.
+    ///
+    /// It takes a `bool`, so it can come from your configuration. The URL that isn't
+    /// used is still checked, so both can be set from configuration too.
+    pub fn bulk(mut self, bulk: bool) -> Self {
+        self.bulk = bulk;
+        self
+    }
+
+    /// Sets the base URL for the bulk stream (default [`DEFAULT_BULK_URL`]), such as
+    /// `https://bulk.api.eu.mailtrap.io/`. It's used only after
+    /// [`bulk(true)`](ClientBuilder::bulk). The rules are the same as for
+    /// [`send_url`](ClientBuilder::send_url).
+    pub fn bulk_url(mut self, url: &str) -> Self {
+        self.bulk_url = Some(url.to_string());
         self
     }
 
@@ -532,6 +590,7 @@ impl ClientBuilder {
     /// Checks the settings and builds the [`Client`].
     pub fn build(self) -> Result<Client> {
         let send_url = base_url(self.send_url.as_deref().unwrap_or(DEFAULT_SEND_URL))?;
+        let bulk_url = base_url(self.bulk_url.as_deref().unwrap_or(DEFAULT_BULK_URL))?;
         let api_url = base_url(self.api_url.as_deref().unwrap_or(DEFAULT_API_URL))?;
 
         if self.api_key.is_none() && self.bearer_token.is_none() {
@@ -623,6 +682,8 @@ impl ClientBuilder {
             auth_headers,
             user_agent,
             send_url,
+            bulk_url,
+            bulk: self.bulk,
             api_url,
             timeout,
             connect_timeout,

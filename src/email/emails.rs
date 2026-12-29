@@ -575,7 +575,7 @@ impl Email {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL will be used. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL ([`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL), the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
     /// * `api_key` - Optional API token, sent in the `Api-Token` header.
     /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///
@@ -626,7 +626,8 @@ impl Email {
 }
 
 impl Client {
-    /// Sends an email to `api/send` on the client's send URL.
+    /// Sends an email to `api/send` on the client's send URL, or on its bulk URL after
+    /// [`ClientBuilder::bulk`](crate::ClientBuilder::bulk).
     ///
     /// # Returns
     ///
@@ -636,7 +637,7 @@ impl Client {
     pub async fn send(&self, email: &Email) -> Result<EmailResponse, Error> {
         email.validate()?;
 
-        let url = endpoint(&self.send_url, &["api", "send"])?;
+        let url = endpoint(self.sending_url(), &["api", "send"])?;
         let response = self
             .request(Method::POST, url)
             .json(email)
@@ -650,8 +651,8 @@ impl Client {
         })
     }
 
-    /// Sends a batch to `api/batch` on the client's send URL (use the bulk URL, such as
-    /// `https://bulk.api.mailtrap.io/`, for the bulk stream).
+    /// Sends a batch to `api/batch` on the client's send URL, or on its bulk URL after
+    /// [`ClientBuilder::bulk`](crate::ClientBuilder::bulk).
     ///
     /// # Returns
     ///
@@ -679,7 +680,7 @@ impl Client {
             ));
         }
 
-        let url = endpoint(&self.send_url, &["api", "batch"])?;
+        let url = endpoint(self.sending_url(), &["api", "batch"])?;
         let response = self
             .request(Method::POST, url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -1299,7 +1300,7 @@ impl BatchEmail {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `url` - Optional base URL of the Mailtrap API. If not provided, [`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL) (the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
     /// * `api_key` - Optional API token, sent in the `Api-Token` header.
     /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///

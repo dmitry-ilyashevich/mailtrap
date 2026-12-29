@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The per-call functions, such as `email.send(url, api_key, bearer_token)`, still work and are used in the examples below. They use the default timeouts and can't change them or set a proxy (the proxy comes from the environment, read on the first call), and they share one connection pool.
 
-## Client: Timeout, Proxy and Base URLs
+## Client: Timeout, Proxy, Base URLs and Bulk Stream
 
 `Client::builder()` sets everything up front, and `build()` checks it and returns an error instead of panicking:
 
@@ -82,7 +82,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Credentials:** `api_key` sends the API token in the `Api-Token` header, and `bearer_token` sends the same token as `Authorization: Bearer <token>`; Mailtrap accepts either. Set exactly one: setting both fails `build()` with `Set an API key or a bearer token, not both`, and so do the per-call functions given both.
 - **Timeout:** 60 seconds for the whole request (`DEFAULT_TIMEOUT`) and 10 seconds to connect (`DEFAULT_CONNECT_TIMEOUT`) by default, so a server that never answers can't hang a call. A request that takes longer fails with `Failed to send email: request timed out` (or the matching message for the call), an `Error::Timeout`. Change them with `timeout` and `connect_timeout`, or turn the whole-request one off with `no_timeout()`. Raise `timeout` to upload a batch near the 50 MB limit over a slow connection.
 - **Proxy:** `proxy` sends HTTP and HTTPS requests through the given proxy, and `no_proxy` turns proxies off. Without either, the `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` environment variables are used. An empty or invalid proxy URL fails `build()`.
-- **Base URLs:** `send_url` (default `https://send.api.mailtrap.io/`) is used for sending, and `api_url` (default `https://mailtrap.io/`) for accounts and access. Use `https://bulk.api.mailtrap.io/` as the send URL for the bulk stream, and the `eu` hosts for the EU region. Give the base URL, not an endpoint: the path, such as `api/send`, is joined onto it, and a path prefix such as `https://proxy.example.com/mailtrap` is kept, with or without a trailing slash. A full endpoint (a path ending in `api`, or containing `api/send`, `api/batch` or `api/accounts`, such as `https://bulk.api.mailtrap.io/api/send`), a query or a fragment is rejected; a gateway prefix such as `https://gateway.example.com/api/mailtrap/` is fine. Path segments built from IDs, such as an account ID, are percent-encoded. Credentials are trimmed (so a trailing newline from a file or an environment variable is fine) and sent as sensitive headers. The per-call functions follow the same rules.
+- **Base URLs:** `send_url` (default `https://send.api.mailtrap.io/`, the transactional stream) is used for sending, `bulk_url` (default `https://bulk.api.mailtrap.io/`) for sending after `bulk(true)`, and `api_url` (default `https://mailtrap.io/`) for accounts and access. Use the `eu` hosts for the EU region, such as `https://send.api.eu.mailtrap.io/` and `https://bulk.api.eu.mailtrap.io/`. Give the base URL, not an endpoint: the path, such as `api/send`, is joined onto it, and a path prefix such as `https://proxy.example.com/mailtrap` is kept, with or without a trailing slash. A full endpoint (a path ending in `api`, or containing `api/send`, `api/batch` or `api/accounts`, such as `https://bulk.api.mailtrap.io/api/send`), a query or a fragment is rejected; a gateway prefix such as `https://gateway.example.com/api/mailtrap/` is fine. Path segments built from IDs, such as an account ID, are percent-encoded. Credentials are trimmed (so a trailing newline from a file or an environment variable is fine) and sent as sensitive headers. The per-call functions follow the same rules.
+- **Bulk stream:** `bulk(true)` sends `client.send` and `client.send_batch` through the bulk stream (`bulk_url`), which Mailtrap meant for marketing and other high-volume mail, instead of the transactional one (`send_url`); `bulk(false)` is the default. It takes a `bool`, so it can come from your configuration, and the URL that isn't in use is still checked but otherwise ignored. The stream is per client, so an app that sends both builds two clients. The per-call functions take the URL instead: pass `Some(mailtrap::DEFAULT_BULK_URL)`.
+
+  ```rust,no_run
+  fn main() -> Result<(), mailtrap::Error> {
+      let bulk_client = mailtrap::Client::builder()
+          .api_key("YOUR_API_TOKEN")
+          .bulk(true)
+          .bulk_url("https://bulk.api.eu.mailtrap.io/") // the EU host; leave it out for the default
+          .build()?;
+      assert!(bulk_client.bulk());
+      // bulk_client.send(&email) and bulk_client.send_batch(&batch) now use the bulk stream.
+      Ok(())
+  }
+  ```
+
 - **Your own reqwest client:** `http_client(reqwest::Client)` uses it for everything else reqwest supports. The User-Agent and credentials are still added to each request, but set the timeouts and proxy on your reqwest client: the default timeouts don't apply to it, and combining `timeout`, `no_timeout`, `connect_timeout`, `proxy` or `no_proxy` with `http_client` fails `build()`.
 - **Cloning:** a `Client` is cheap to clone, and clones share the connection pool.
 
@@ -211,7 +226,7 @@ async fn main() {
 
 ## Batch Sending and Templates
 
-You can send emails to multiple recipients in a batch, and use templates with variable substitution.
+You can send emails to multiple recipients in a batch, and use templates with variable substitution. For marketing mail, send the batch through a client built with `bulk(true)` (see [the bulk stream](#client-timeout-proxy-base-urls-and-bulk-stream)).
 
 Fields set on the batch apply to every request, and a request's own fields override them. A template provides the subject, text, HTML and category, so a message that uses `template_uuid` can't set any of them, on the batch or on a request: the API rejects it with `'subject' is not allowed with 'template_uuid'`. To vary them per recipient, use template variables.
 
@@ -377,6 +392,7 @@ async fn main() {
 - **Categories**: Tag your emails with categories for analytics.
 - **Typed Errors**: `mailtrap::Error` tells validation, client settings, timeouts, network failures and API rejections apart, with the HTTP status, the API's errors and `Retry-After`.
 - **Shared Client**: One `Client` with a connection pool, credentials, base URLs, timeout and proxy settings.
+- **Bulk Stream**: Send through Mailtrap's bulk stream with `ClientBuilder::bulk(true)`.
 - **User-Agent**: Sent on every request, as Mailtrap asks, and configurable with `set_user_agent` or `ClientBuilder::user_agent`.
 - **Account Management**: List all accounts available to the authenticated user.
 - **Access Control**: Manage and inspect account access permissions.

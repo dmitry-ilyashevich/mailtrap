@@ -1,8 +1,8 @@
 #[cfg(test)]
 use crate::http::client::test_lock::{lock_user_agent, lock_user_agent_blocking};
 use crate::http::client::{
-    Client, DEFAULT_API_URL, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SEND_URL, DEFAULT_TIMEOUT,
-    DEFAULT_USER_AGENT, base_url, endpoint, set_user_agent, user_agent,
+    Client, DEFAULT_API_URL, DEFAULT_BULK_URL, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SEND_URL,
+    DEFAULT_TIMEOUT, DEFAULT_USER_AGENT, base_url, endpoint, set_user_agent, user_agent,
 };
 use crate::{Access, Accounts, BatchEmail, BatchEmailRequest, Email};
 use serde_json::json;
@@ -265,7 +265,37 @@ fn client_new_uses_default_urls() {
     let client = Client::new("1234").unwrap();
 
     assert_eq!(client.send_url(), DEFAULT_SEND_URL);
+    assert_eq!(client.bulk_url(), DEFAULT_BULK_URL);
+    assert!(!client.bulk());
     assert_eq!(client.api_url(), DEFAULT_API_URL);
+}
+
+#[test]
+fn client_bulk_uses_default_bulk_url() {
+    let client = Client::builder()
+        .api_key("1234")
+        .bulk(true)
+        .build()
+        .unwrap();
+
+    assert!(client.bulk());
+    assert_eq!(client.sending_url().as_str(), DEFAULT_BULK_URL);
+    assert_eq!(client.send_url(), DEFAULT_SEND_URL);
+}
+
+#[test]
+fn client_bulk_false_uses_send_url() {
+    let client = Client::builder()
+        .api_key("1234")
+        .bulk(true)
+        .bulk(false)
+        .bulk_url("https://bulk.api.eu.mailtrap.io/")
+        .build()
+        .unwrap();
+
+    assert!(!client.bulk());
+    assert_eq!(client.sending_url().as_str(), DEFAULT_SEND_URL);
+    assert_eq!(client.bulk_url(), "https://bulk.api.eu.mailtrap.io/");
 }
 
 #[test]
@@ -356,6 +386,63 @@ fn client_builder_normalises_urls() {
 
     assert_eq!(client.send_url(), "https://send.api.eu.mailtrap.io/");
     assert_eq!(client.api_url(), "https://proxy.example.com/mailtrap/");
+}
+
+#[test]
+fn client_builder_normalises_bulk_url() {
+    let client = Client::builder()
+        .api_key("1234")
+        .bulk(true)
+        .bulk_url(" https://proxy.example.com/bulk ")
+        .build()
+        .unwrap();
+
+    assert_eq!(client.bulk_url(), "https://proxy.example.com/bulk/");
+}
+
+#[test]
+fn client_builder_rejects_bad_bulk_url() {
+    assert_eq!(
+        build_error(Client::builder().api_key("1234").bulk(true).bulk_url("")),
+        "URL is empty"
+    );
+    assert!(
+        build_error(
+            Client::builder()
+                .api_key("1234")
+                .bulk(true)
+                .bulk_url("https://bulk.api.mailtrap.io/api/send")
+        )
+        .contains("must be a base URL")
+    );
+    // The bulk URL is checked even when it isn't used.
+    assert!(
+        build_error(
+            Client::builder()
+                .api_key("1234")
+                .bulk_url("https://bulk.api.mailtrap.io/api/batch")
+        )
+        .contains("must be a base URL")
+    );
+}
+
+#[test]
+fn client_debug_shows_bulk_settings() {
+    let builder = Client::builder()
+        .api_key("1234")
+        .bulk(true)
+        .bulk_url("https://bulk.api.eu.mailtrap.io/");
+    let builder_debug = format!("{:?}", builder);
+    let client_debug = format!("{:?}", builder.build().unwrap());
+
+    for debug in [builder_debug, client_debug] {
+        assert!(debug.contains("bulk: true"), "{}", debug);
+        assert!(
+            debug.contains("https://bulk.api.eu.mailtrap.io/"),
+            "{}",
+            debug
+        );
+    }
 }
 
 #[test]
@@ -754,6 +841,110 @@ async fn client_send_batch_returns_response() {
     let response = client.send_batch(&batch).await.unwrap();
 
     assert!(response.all_sent());
+}
+
+/// Two servers, one for the send URL and one for the bulk URL, each answering
+/// `api/send` and `api/batch`. The tests count what each one received.
+async fn send_and_bulk_servers() -> (MockServer, MockServer) {
+    let send_server = MockServer::start().await;
+    let bulk_server = MockServer::start().await;
+    for server in [&send_server, &bulk_server] {
+        Mock::given(method("POST"))
+            .and(path("/api/send"))
+            .respond_with(sent())
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/batch"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "success": true,
+                "responses": [{ "success": true, "message_ids": ["id-1"] }]
+            })))
+            .mount(server)
+            .await;
+    }
+    (send_server, bulk_server)
+}
+
+fn test_batch() -> BatchEmail {
+    BatchEmail::new()
+        .from("from@example.com")
+        .subject("s")
+        .text("t")
+        .request(BatchEmailRequest::new().to("to@example.com"))
+}
+
+async fn post_count(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
+
+#[tokio::test]
+async fn client_bulk_sends_to_bulk_url() {
+    let (send_server, bulk_server) = send_and_bulk_servers().await;
+    let client = Client::builder()
+        .api_key("1234")
+        .send_url(&send_server.uri())
+        .bulk_url(&bulk_server.uri())
+        .bulk(true)
+        .build()
+        .unwrap();
+
+    client.send(&test_email()).await.unwrap();
+    assert!(client.send_batch(&test_batch()).await.unwrap().all_sent());
+
+    let paths: Vec<String> = bulk_server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(paths, ["/api/send", "/api/batch"]);
+    assert_eq!(post_count(&send_server).await, 0);
+}
+
+#[tokio::test]
+async fn client_without_bulk_ignores_bulk_url() {
+    let (send_server, bulk_server) = send_and_bulk_servers().await;
+    let client = Client::builder()
+        .api_key("1234")
+        .send_url(&send_server.uri())
+        .bulk_url(&bulk_server.uri())
+        .build()
+        .unwrap();
+
+    client.send(&test_email()).await.unwrap();
+    client.send_batch(&test_batch()).await.unwrap();
+
+    assert_eq!(post_count(&send_server).await, 2);
+    assert_eq!(post_count(&bulk_server).await, 0);
+}
+
+#[tokio::test]
+async fn client_bulk_keeps_bulk_url_prefix_and_leaves_api_url() {
+    let mock_server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/bulk/api/send"))
+        .respond_with(sent())
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/accounts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+    let client = Client::builder()
+        .api_key("1234")
+        .bulk(true)
+        .bulk_url(&format!("{}/bulk", mock_server.uri()))
+        .api_url(&mock_server.uri())
+        .build()
+        .unwrap();
+
+    client.send(&test_email()).await.unwrap();
+    client.list_accounts().await.unwrap();
 }
 
 #[tokio::test]
