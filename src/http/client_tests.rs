@@ -2,7 +2,7 @@
 use crate::http::client::test_lock::{lock_user_agent, lock_user_agent_blocking};
 use crate::http::client::{
     Client, DEFAULT_API_URL, DEFAULT_BULK_URL, DEFAULT_CONNECT_TIMEOUT, DEFAULT_SEND_URL,
-    DEFAULT_TIMEOUT, DEFAULT_USER_AGENT, base_url, endpoint, set_user_agent, user_agent,
+    DEFAULT_TIMEOUT, DEFAULT_USER_AGENT, Region, base_url, endpoint, set_user_agent, user_agent,
 };
 use crate::{Access, Accounts, BatchEmail, BatchEmailRequest, Email};
 use serde_json::json;
@@ -268,6 +268,111 @@ fn client_new_uses_default_urls() {
     assert_eq!(client.bulk_url(), DEFAULT_BULK_URL);
     assert!(!client.bulk());
     assert_eq!(client.api_url(), DEFAULT_API_URL);
+    assert_eq!(client.region(), Region::Us);
+}
+
+// Region
+
+#[test]
+fn region_defaults_to_us_with_the_default_urls() {
+    assert_eq!(Region::default(), Region::Us);
+    assert_eq!(Region::Us.send_url(), DEFAULT_SEND_URL);
+    assert_eq!(Region::Us.bulk_url(), DEFAULT_BULK_URL);
+    assert_eq!(Region::Us.api_url(), DEFAULT_API_URL);
+}
+
+#[test]
+fn region_eu_has_the_eu_hosts() {
+    assert_eq!(Region::Eu.send_url(), "https://send.api.eu.mailtrap.io/");
+    assert_eq!(Region::Eu.bulk_url(), "https://bulk.api.eu.mailtrap.io/");
+    assert_eq!(Region::Eu.api_url(), "https://eu.mailtrap.io/");
+}
+
+#[test]
+fn region_urls_are_valid_base_urls() {
+    for region in [Region::Us, Region::Eu] {
+        for url in [region.send_url(), region.bulk_url(), region.api_url()] {
+            assert_eq!(base_url(url).unwrap().as_str(), url);
+        }
+    }
+}
+
+#[test]
+fn client_region_eu_uses_eu_urls() {
+    let client = Client::builder()
+        .api_key("1234")
+        .region(Region::Eu)
+        .build()
+        .unwrap();
+
+    assert_eq!(client.region(), Region::Eu);
+    assert_eq!(client.send_url(), "https://send.api.eu.mailtrap.io/");
+    assert_eq!(client.bulk_url(), "https://bulk.api.eu.mailtrap.io/");
+    assert_eq!(client.api_url(), "https://eu.mailtrap.io/");
+}
+
+#[test]
+fn client_last_region_wins() {
+    let client = Client::builder()
+        .api_key("1234")
+        .region(Region::Eu)
+        .region(Region::Us)
+        .build()
+        .unwrap();
+
+    assert_eq!(client.region(), Region::Us);
+    assert_eq!(client.api_url(), DEFAULT_API_URL);
+}
+
+#[test]
+fn explicit_urls_override_the_region_in_either_order() {
+    let before = Client::builder()
+        .api_key("1234")
+        .send_url("https://proxy.example.com/send")
+        .region(Region::Eu)
+        .build()
+        .unwrap();
+    let after = Client::builder()
+        .api_key("1234")
+        .region(Region::Eu)
+        .bulk_url("https://proxy.example.com/bulk")
+        .api_url("https://proxy.example.com/general")
+        .build()
+        .unwrap();
+
+    assert_eq!(before.send_url(), "https://proxy.example.com/send/");
+    assert_eq!(before.bulk_url(), "https://bulk.api.eu.mailtrap.io/");
+    assert_eq!(before.api_url(), "https://eu.mailtrap.io/");
+    assert_eq!(after.send_url(), "https://send.api.eu.mailtrap.io/");
+    assert_eq!(after.bulk_url(), "https://proxy.example.com/bulk/");
+    assert_eq!(after.api_url(), "https://proxy.example.com/general/");
+    assert_eq!(after.region(), Region::Eu);
+}
+
+#[test]
+fn client_region_eu_with_bulk_sends_to_eu_bulk_host() {
+    let client = Client::builder()
+        .api_key("1234")
+        .region(Region::Eu)
+        .bulk(true)
+        .build()
+        .unwrap();
+
+    assert_eq!(
+        client.sending_url().as_str(),
+        "https://bulk.api.eu.mailtrap.io/"
+    );
+}
+
+#[test]
+fn client_debug_shows_region() {
+    let builder = Client::builder().api_key("1234").region(Region::Eu);
+    let builder_debug = format!("{:?}", builder);
+    let client_debug = format!("{:?}", builder.build().unwrap());
+
+    for debug in [builder_debug, client_debug] {
+        assert!(debug.contains("region: Eu"), "{}", debug);
+    }
 }
 
 #[test]

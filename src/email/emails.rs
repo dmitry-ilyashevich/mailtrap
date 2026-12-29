@@ -575,7 +575,7 @@ impl Email {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL ([`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL), the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `url` - Optional base URL of the Mailtrap API (e.g., `"https://send.api.mailtrap.io/"`). If not provided, the default URL ([`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL), the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream, or [`Region::send_url`](crate::Region::send_url) and [`Region::bulk_url`](crate::Region::bulk_url) for the EU region. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
     /// * `api_key` - Optional API token, sent in the `Api-Token` header.
     /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///
@@ -1300,7 +1300,7 @@ impl BatchEmail {
     ///
     /// # Arguments
     ///
-    /// * `url` - Optional base URL of the Mailtrap API. If not provided, [`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL) (the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
+    /// * `url` - Optional base URL of the Mailtrap API. If not provided, [`DEFAULT_SEND_URL`](crate::DEFAULT_SEND_URL) (the transactional stream) will be used; pass [`DEFAULT_BULK_URL`](crate::DEFAULT_BULK_URL) for the bulk stream, or [`Region::send_url`](crate::Region::send_url) and [`Region::bulk_url`](crate::Region::bulk_url) for the EU region. It must be a base URL, not an endpoint: see [`ClientBuilder::send_url`](crate::ClientBuilder::send_url).
     /// * `api_key` - Optional API token, sent in the `Api-Token` header.
     /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///

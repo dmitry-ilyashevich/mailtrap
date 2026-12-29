@@ -152,7 +152,7 @@ impl Accounts {
     ///
     /// # Arguments
     ///
-    /// * `api_url` - Optional custom API URL. A value of `None` will use the default base URL. It must be a base URL, not an endpoint: see [`ClientBuilder::api_url`](crate::ClientBuilder::api_url).
+    /// * `api_url` - Optional custom API URL. If not provided, [`DEFAULT_API_URL`](crate::DEFAULT_API_URL) will be used; for an account in the EU region, pass [`Region::Eu.api_url()`](crate::Region::api_url). It must be a base URL, not an endpoint: see [`ClientBuilder::api_url`](crate::ClientBuilder::api_url).
     /// * `api_key` - Optional API token, sent in the `Api-Token` header.
     /// * `bearer_token` - Optional API token (the same token), sent as `Authorization: Bearer`.
     ///

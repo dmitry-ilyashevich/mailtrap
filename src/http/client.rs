@@ -22,17 +22,63 @@ use std::fmt;
 use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
-/// The default base URL for sending: the transactional stream. Use the `eu` host for
-/// the EU region (`https://send.api.eu.mailtrap.io/`).
+/// The default base URL for sending: the transactional stream,
+/// [`Region::Us`]'s [`send_url`](Region::send_url). For the EU region, use
+/// [`ClientBuilder::region`].
 pub const DEFAULT_SEND_URL: &str = "https://send.api.mailtrap.io/";
 
 /// The default base URL for the bulk stream, used instead of the send URL after
-/// [`ClientBuilder::bulk`]. Use the `eu` host for the EU region
-/// (`https://bulk.api.eu.mailtrap.io/`).
+/// [`ClientBuilder::bulk`]: [`Region::Us`]'s [`bulk_url`](Region::bulk_url).
 pub const DEFAULT_BULK_URL: &str = "https://bulk.api.mailtrap.io/";
 
-/// The default base URL for the general API: accounts and account access.
+/// The default base URL for the general API (accounts and account access):
+/// [`Region::Us`]'s [`api_url`](Region::api_url).
 pub const DEFAULT_API_URL: &str = "https://mailtrap.io/";
+
+/// The region a Mailtrap account is hosted in. Each region has its own hosts; use the
+/// account's region, since an EU account's token gets a 401 from the default general
+/// API, `https://mailtrap.io/`. Set it with [`ClientBuilder::region`].
+///
+/// | | [`Region::Us`] (default) | [`Region::Eu`] |
+/// |---|---|---|
+/// | [`send_url`](Region::send_url) | `https://send.api.mailtrap.io/` | `https://send.api.eu.mailtrap.io/` |
+/// | [`bulk_url`](Region::bulk_url) | `https://bulk.api.mailtrap.io/` | `https://bulk.api.eu.mailtrap.io/` |
+/// | [`api_url`](Region::api_url) | `https://mailtrap.io/` | `https://eu.mailtrap.io/` |
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Region {
+    /// The default region, at `mailtrap.io`.
+    #[default]
+    Us,
+    /// The EU region, at `eu.mailtrap.io`.
+    Eu,
+}
+
+impl Region {
+    /// The base URL for transactional sending in this region.
+    pub const fn send_url(self) -> &'static str {
+        match self {
+            Region::Us => DEFAULT_SEND_URL,
+            Region::Eu => "https://send.api.eu.mailtrap.io/",
+        }
+    }
+
+    /// The base URL for the bulk stream in this region.
+    pub const fn bulk_url(self) -> &'static str {
+        match self {
+            Region::Us => DEFAULT_BULK_URL,
+            Region::Eu => "https://bulk.api.eu.mailtrap.io/",
+        }
+    }
+
+    /// The base URL for the general API (accounts and account access) in this region.
+    pub const fn api_url(self) -> &'static str {
+        match self {
+            Region::Us => DEFAULT_API_URL,
+            Region::Eu => "https://eu.mailtrap.io/",
+        }
+    }
+}
 
 /// The default timeout for a whole request, from connecting until the response body is
 /// read: 60 seconds. Change it with [`ClientBuilder::timeout`], or turn it off with
@@ -183,13 +229,13 @@ pub(crate) fn endpoint(base: &Url, segments: &[&str]) -> Result<Url> {
 /// reuse it. Cloning is cheap: clones share the connection pool.
 ///
 /// ```rust,no_run
-/// use mailtrap::{Client, Email};
+/// use mailtrap::{Client, Email, Region};
 /// use std::time::Duration;
 ///
 /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// let client = Client::builder()
 ///     .api_key("YOUR_API_TOKEN")
-///     .send_url("https://send.api.eu.mailtrap.io/")
+///     .region(Region::Eu)
 ///     .timeout(Duration::from_secs(30))
 ///     .proxy("http://proxy.example.com:3128")
 ///     .build()?;
@@ -210,6 +256,7 @@ pub struct Client {
     /// `Api-Token` and/or `Authorization`, checked and marked sensitive in `build`.
     auth_headers: HeaderMap,
     user_agent: Option<HeaderValue>,
+    region: Region,
     pub(crate) send_url: Url,
     bulk_url: Url,
     bulk: bool,
@@ -223,6 +270,7 @@ impl fmt::Debug for Client {
         f.debug_struct("Client")
             .field("credentials", &"<redacted>")
             .field("user_agent", &self.user_agent)
+            .field("region", &self.region)
             .field("send_url", &self.send_url.as_str())
             .field("bulk_url", &self.bulk_url.as_str())
             .field("bulk", &self.bulk)
@@ -244,6 +292,13 @@ impl Client {
     /// Starts a [`ClientBuilder`].
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
+    }
+
+    /// The region set with [`ClientBuilder::region`] ([`Region::Us`] by default). The
+    /// URL getters show the hosts actually in use, since an explicit URL overrides the
+    /// region's.
+    pub fn region(&self) -> Region {
+        self.region
     }
 
     /// The base URL for transactional sending, such as `https://send.api.mailtrap.io/`.
@@ -417,6 +472,7 @@ pub struct ClientBuilder {
     api_key: Option<String>,
     bearer_token: Option<String>,
     user_agent: Option<String>,
+    region: Region,
     send_url: Option<String>,
     bulk_url: Option<String>,
     bulk: bool,
@@ -438,6 +494,7 @@ impl fmt::Debug for ClientBuilder {
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
             )
             .field("user_agent", &self.user_agent)
+            .field("region", &self.region)
             .field("send_url", &self.send_url)
             .field("bulk_url", &self.bulk_url)
             .field("bulk", &self.bulk)
@@ -481,8 +538,23 @@ impl ClientBuilder {
         self
     }
 
-    /// Sets the base URL for transactional sending (default [`DEFAULT_SEND_URL`]), such
-    /// as `https://send.api.eu.mailtrap.io/`. For the bulk stream, use
+    /// Sets the region the account is hosted in (default [`Region::Us`]), which picks
+    /// the default [`send_url`](ClientBuilder::send_url),
+    /// [`bulk_url`](ClientBuilder::bulk_url) and [`api_url`](ClientBuilder::api_url).
+    /// An EU account needs [`Region::Eu`] for accounts and access too, not just for
+    /// sending: its token gets a 401 from the default general API.
+    ///
+    /// A URL set with `send_url`, `bulk_url` or `api_url` overrides the region's, in
+    /// either order, such as a proxy in front of the EU host. The last `region` call
+    /// wins.
+    pub fn region(mut self, region: Region) -> Self {
+        self.region = region;
+        self
+    }
+
+    /// Sets the base URL for transactional sending (default: the
+    /// [`region`](ClientBuilder::region)'s, [`DEFAULT_SEND_URL`] for [`Region::Us`]),
+    /// such as `https://proxy.example.com/mailtrap`. For the bulk stream, use
     /// [`bulk`](ClientBuilder::bulk) and [`bulk_url`](ClientBuilder::bulk_url) instead.
     ///
     /// Give the base URL, not an endpoint: `api/send` and `api/batch` are joined onto
@@ -508,8 +580,9 @@ impl ClientBuilder {
         self
     }
 
-    /// Sets the base URL for the bulk stream (default [`DEFAULT_BULK_URL`]), such as
-    /// `https://bulk.api.eu.mailtrap.io/`. It's used only after
+    /// Sets the base URL for the bulk stream (default: the
+    /// [`region`](ClientBuilder::region)'s, [`DEFAULT_BULK_URL`] for [`Region::Us`]). It's
+    /// used only after
     /// [`bulk(true)`](ClientBuilder::bulk). The rules are the same as for
     /// [`send_url`](ClientBuilder::send_url).
     pub fn bulk_url(mut self, url: &str) -> Self {
@@ -517,7 +590,8 @@ impl ClientBuilder {
         self
     }
 
-    /// Sets the base URL for the general API (default [`DEFAULT_API_URL`]), used for
+    /// Sets the base URL for the general API (default: the
+    /// [`region`](ClientBuilder::region)'s, [`DEFAULT_API_URL`] for [`Region::Us`]), used for
     /// accounts and account access. The rules are the same as for
     /// [`send_url`](ClientBuilder::send_url).
     pub fn api_url(mut self, url: &str) -> Self {
@@ -589,9 +663,10 @@ impl ClientBuilder {
 
     /// Checks the settings and builds the [`Client`].
     pub fn build(self) -> Result<Client> {
-        let send_url = base_url(self.send_url.as_deref().unwrap_or(DEFAULT_SEND_URL))?;
-        let bulk_url = base_url(self.bulk_url.as_deref().unwrap_or(DEFAULT_BULK_URL))?;
-        let api_url = base_url(self.api_url.as_deref().unwrap_or(DEFAULT_API_URL))?;
+        let region = self.region;
+        let send_url = base_url(self.send_url.as_deref().unwrap_or(region.send_url()))?;
+        let bulk_url = base_url(self.bulk_url.as_deref().unwrap_or(region.bulk_url()))?;
+        let api_url = base_url(self.api_url.as_deref().unwrap_or(region.api_url()))?;
 
         if self.api_key.is_none() && self.bearer_token.is_none() {
             return Err(config!("API key or bearer token is required"));
@@ -681,6 +756,7 @@ impl ClientBuilder {
             http,
             auth_headers,
             user_agent,
+            region,
             send_url,
             bulk_url,
             bulk: self.bulk,
